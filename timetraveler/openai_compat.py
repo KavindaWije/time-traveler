@@ -18,8 +18,20 @@ from typing import Any
 from .http_client import ApiError, Block, Messages, Response, post_json
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
-DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"  # override with --model or GROQ_MODEL
-TOOL_USE_FAILED_RETRIES = 2
+# Chosen by live testing on Groq's free tier: qwen answered accurately with clean tool calls,
+# gpt-oss-120b repeatedly failed to emit parseable tool calls, gpt-oss-20b invented a class name.
+DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"  # override with --model or GROQ_MODEL
+TOOL_USE_FAILED_RETRIES = 3
+# 400 codes meaning "the model's output was malformed", which a fresh sample usually fixes.
+RETRYABLE_GENERATION_ERRORS = {"tool_use_failed", "output_parse_failed"}
+
+# Groq's free tier allows ~8000 tokens per minute (input + output, per model). Keep each
+# request well under that so a few investigation steps fit in the budget.
+MAX_INPUT_TOKENS = 5000
+MAX_OUTPUT_TOKENS = 2500
+CHARS_PER_TOKEN = 3  # conservative: code and hashes tokenize worse than prose
+KEEP_OLD_TOOL_CHARS = 300
+TRIM_NOTE = "\n...[trimmed to save tokens; call the tool again if you need this]"
 
 _FINISH_TO_STOP = {"stop": "end_turn", "length": "max_tokens", "content_filter": "refusal"}
 
@@ -103,6 +115,39 @@ def to_openai_tools(tools: list[dict]) -> list[dict]:
     ]
 
 
+def estimate_tokens(obj: Any) -> int:
+    return len(json.dumps(obj, ensure_ascii=False)) // CHARS_PER_TOKEN + 1
+
+
+def compact_messages(messages: list[dict], tools: list[dict], max_tokens: int) -> list[dict]:
+    """Shrink tool outputs (oldest first) until the request fits the token budget.
+
+    Works in place on the translated messages only; the agent's own history is untouched,
+    and the verifier already recorded the evidence from the full outputs.
+    """
+    fixed = estimate_tokens(tools)
+
+    def total() -> int:
+        return fixed + estimate_tokens(messages)
+
+    tool_messages = [m for m in messages if m["role"] == "tool"]
+    for m in tool_messages:  # oldest first
+        if total() <= max_tokens:
+            return messages
+        if len(m["content"]) > KEEP_OLD_TOOL_CHARS + len(TRIM_NOTE):
+            m["content"] = m["content"][:KEEP_OLD_TOOL_CHARS] + TRIM_NOTE
+
+    over_chars = (total() - max_tokens) * CHARS_PER_TOKEN
+    for m in reversed(tool_messages):  # still too big: cut the newest outputs, keeping a stub
+        if over_chars <= 0:
+            break
+        keep = max(KEEP_OLD_TOOL_CHARS, len(m["content"]) - over_chars - len(TRIM_NOTE))
+        if keep < len(m["content"]):
+            over_chars -= len(m["content"]) - keep - len(TRIM_NOTE)
+            m["content"] = m["content"][:keep] + TRIM_NOTE
+    return messages
+
+
 # ---------------------------------------------------------- response mapping
 def from_openai_response(data: dict) -> Response:
     choice = (data.get("choices") or [{}])[0]
@@ -147,10 +192,16 @@ class OpenAICompatClient:
         url: str = GROQ_URL,
         default_model: str = DEFAULT_GROQ_MODEL,
         timeout: float = 120.0,
-        max_retries: int = 3,
+        max_retries: int = 4,
+        max_input_tokens: int | None = MAX_INPUT_TOKENS,
+        max_output_tokens: int = MAX_OUTPUT_TOKENS,
+        reasoning_effort: str = "low",
     ):
         if not api_key:
             raise ApiError(401, "authentication_error", "No API key for this provider.")
+        self.max_input_tokens = max_input_tokens
+        self.max_output_tokens = max_output_tokens
+        self.reasoning_effort = reasoning_effort
         self.api_key = api_key
         self.url = url
         self.default_model = default_model
@@ -171,14 +222,20 @@ class OpenAICompatClient:
 
     def create_message(self, **params: Any) -> Response:
         """Accepts Anthropic-style params; Claude-only ones (thinking, output_config) are ignored."""
+        tools = to_openai_tools(params["tools"]) if params.get("tools") else []
+        messages = to_openai_messages(params.get("system"), params["messages"])
+        if self.max_input_tokens:
+            messages = compact_messages(messages, tools, self.max_input_tokens)
         body: dict = {
             "model": params["model"],
-            "messages": to_openai_messages(params.get("system"), params["messages"]),
-            "max_completion_tokens": params.get("max_tokens", 4096),
+            "messages": messages,
+            "max_completion_tokens": min(params.get("max_tokens", 4096), self.max_output_tokens),
         }
-        if params.get("tools"):
-            body["tools"] = to_openai_tools(params["tools"])
+        if tools:
+            body["tools"] = tools
             body["tool_choice"] = "auto"
+        if params["model"].startswith("openai/gpt-oss"):
+            body["reasoning_effort"] = self.reasoning_effort  # reasoning tokens count against the limit
         headers = {"content-type": "application/json", "authorization": f"Bearer {self.api_key}"}
 
         for attempt in range(TOOL_USE_FAILED_RETRIES + 1):
@@ -187,7 +244,7 @@ class OpenAICompatClient:
                 return from_openai_response(data)
             except ApiError as exc:
                 # Open models sometimes emit a malformed tool call; a fresh sample usually works.
-                if exc.status == 400 and exc.code == "tool_use_failed" and attempt < TOOL_USE_FAILED_RETRIES:
+                if exc.status == 400 and exc.code in RETRYABLE_GENERATION_ERRORS and attempt < TOOL_USE_FAILED_RETRIES:
                     continue
                 raise
         raise AssertionError("unreachable")

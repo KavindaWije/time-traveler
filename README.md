@@ -30,7 +30,7 @@ $env:GROQ_API_KEY = "gsk_..."        # never commit or share this
 .venv\Scripts\python -m timetraveler chat --repo C:\path\to\repo
 ```
 
-With `GROQ_API_KEY` set, Groq is used automatically. Pick another model with `--model` or `$env:GROQ_MODEL` (default `llama-3.3-70b-versatile`; check console.groq.com/docs/models if it has been retired). To use Claude instead: `$env:ANTHROPIC_API_KEY = "sk-ant-..."` and `--provider anthropic`.
+With `GROQ_API_KEY` set, Groq is used automatically. Pick another model with `--model` or `$env:GROQ_MODEL` (default `qwen/qwen3.8-27b`; Groq retires models often, so check console.groq.com/docs/models if you get a 404). To use Claude instead: `$env:ANTHROPIC_API_KEY = "sk-ant-..."` and `--provider anthropic`.
 
 Free-tier note: prompts are sent to Groq's servers, so try it on non-private repos first. Free tiers have rate limits; requests that hit them are retried automatically.
 
@@ -43,7 +43,7 @@ The agent speaks one Anthropic-style interface and `make_client()` (in `timetrav
 - **Groq** (`openai_compat.py`): translates to/from the OpenAI chat format. Standard library only.
 - **Claude**: the official `anthropic` SDK when it imports, otherwise a small standard-library HTTP client. The fallback exists because Windows Smart App Control can block the SDK's native `jiter` extension.
 
-All backends retry rate limits and overloads. Tool output is capped at 8000 characters on Groq (free-tier token limits) and 20000 otherwise (`--max-output-chars`).
+All backends retry rate limits and overloads. Groq's free tier allows about 8000 tokens per minute, so on Groq tool output is capped at 4000 characters, each request is trimmed to roughly 5000 tokens (oldest tool output first) and rate limits are waited out automatically and 20000 otherwise (`--max-output-chars`).
 
 ## Tests
 

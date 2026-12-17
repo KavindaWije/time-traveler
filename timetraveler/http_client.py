@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -24,15 +25,24 @@ from typing import Any
 
 API_URL = "https://api.anthropic.com/v1/messages"
 API_VERSION = "2026-10-21"
+USER_AGENT = "time-traveler/0.1"
 RETRY_STATUSES = {408, 409, 429, 500, 502, 503, 504, 529}
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, error_type: str | None, message: str, code: str | None = None):
+    def __init__(
+        self,
+        status: int,
+        error_type: str | None,
+        message: str,
+        code: str | None = None,
+        details: dict | None = None,
+    ):
         super().__init__(f"{status} {error_type or 'error'}: {message}")
         self.status = status
         self.type = error_type
         self.code = code
+        self.details = details or {}  # full error object from the API, for debugging
 
 
 class Block(dict):
@@ -81,6 +91,8 @@ def post_json(
 ) -> dict:
     """POST JSON, retrying rate limits, overloads and connection errors."""
     payload = json.dumps(body).encode("utf-8")
+    # Some API gateways (e.g. Cloudflare in front of Groq) reject urllib's default User-Agent.
+    headers = {"user-agent": USER_AGENT, "accept": "application/json", **headers}
     attempt = 0
     while True:
         request = urllib.request.Request(url, data=payload, headers=headers, method="POST")
@@ -91,7 +103,10 @@ def post_json(
             raw = exc.read().decode("utf-8", errors="replace")
             error = parse_error(exc.code, raw)
             if exc.code in RETRY_STATUSES and attempt < max_retries:
-                time.sleep(_delay(attempt, exc.headers.get("retry-after"), max_delay))
+                wait = _delay(attempt, exc.headers.get("retry-after"), max_delay)
+                if wait >= 2:
+                    print(f"  [HTTP {exc.code}, waiting {wait:.0f}s before retrying]", file=sys.stderr)
+                time.sleep(wait)
                 attempt += 1
                 continue
             raise error from None
@@ -108,7 +123,7 @@ def parse_error(status: int, raw: str) -> ApiError:
         err = json.loads(raw).get("error", {})
         if isinstance(err, str):
             return ApiError(status, None, err)
-        return ApiError(status, err.get("type"), err.get("message", raw), err.get("code"))
+        return ApiError(status, err.get("type"), err.get("message", raw), err.get("code"), err)
     except (ValueError, AttributeError):
         return ApiError(status, None, raw[:500])
 

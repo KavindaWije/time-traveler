@@ -78,6 +78,39 @@ def test_malformed_tool_arguments_do_not_crash():
     assert "_raw_arguments" in resp.content[0].input
 
 
+def test_compaction_trims_old_tool_output_first_and_fits_budget():
+    from timetraveler.openai_compat import KEEP_OLD_TOOL_CHARS, compact_messages, estimate_tokens
+
+    big = "x" * 9000
+    msgs = [
+        {"role": "system", "content": "S"},
+        {"role": "user", "content": "q"},
+        {"role": "tool", "tool_call_id": "1", "content": "OLD" + big},
+        {"role": "tool", "tool_call_id": "2", "content": "NEW" + "y" * 1000},
+    ]
+    out = compact_messages(msgs, [], 1500)
+    assert out[2]["content"].startswith("OLD") and len(out[2]["content"]) < KEEP_OLD_TOOL_CHARS + 100
+    assert out[3]["content"] == "NEW" + "y" * 1000  # newest output kept intact when old trimming suffices
+    assert estimate_tokens(out) <= 1500
+
+
+def test_compaction_trims_newest_output_only_as_a_last_resort():
+    from timetraveler.openai_compat import compact_messages, estimate_tokens
+
+    msgs = [{"role": "user", "content": "q"}, {"role": "tool", "tool_call_id": "1", "content": "z" * 30000}]
+    out = compact_messages(msgs, [], 2000)
+    assert estimate_tokens(out) <= 2000 and out[1]["content"].startswith("zzz")
+
+
+def test_request_is_capped_and_gpt_oss_gets_low_reasoning(server):
+    s = server([(200, completion({"content": "ok"}))])
+    OpenAICompatClient("k", url=s.url).messages.create(
+        model="openai/gpt-oss-120b", max_tokens=16000, messages=[{"role": "user", "content": "x"}]
+    )
+    body = s.requests[0][1]
+    assert body["max_completion_tokens"] == 2500 and body["reasoning_effort"] == "low"
+
+
 # ----------------------------------------------------------------- client http
 def test_request_shape_auth_and_ignored_claude_params(server):
     s = server([(200, completion({"content": "ok"}))])
@@ -92,7 +125,9 @@ def test_request_shape_auth_and_ignored_claude_params(server):
         messages=[{"role": "user", "content": "hi"}],
     )
     headers, body = s.requests[0]
-    assert {k.lower(): v for k, v in headers.items()}["authorization"] == "Bearer gsk_test"
+    lowered = {k.lower(): v for k, v in headers.items()}
+    assert lowered["authorization"] == "Bearer gsk_test"
+    assert lowered["user-agent"] == "time-traveler/0.1"  # urllib's default UA is blocked by Cloudflare
     assert body["max_completion_tokens"] == 123 and body["tool_choice"] == "auto"
     assert "thinking" not in body and "output_config" not in body
     assert resp.content[0].text == "ok"
@@ -103,6 +138,21 @@ def test_retries_malformed_tool_call_then_succeeds(server):
     s = server([(400, err), (200, completion({"content": "fine"}))])
     resp = OpenAICompatClient("k", url=s.url).messages.create(model="m", messages=[{"role": "user", "content": "x"}])
     assert resp.content[0].text == "fine" and len(s.requests) == 2
+
+
+def test_retries_output_parse_failed_then_succeeds(server):
+    err = {"error": {"message": "Parsing failed", "type": "invalid_request_error", "code": "output_parse_failed"}}
+    s = server([(400, err), (400, err), (200, completion({"content": "fine"}))])
+    resp = OpenAICompatClient("k", url=s.url).messages.create(model="m", messages=[{"role": "user", "content": "x"}])
+    assert resp.content[0].text == "fine" and len(s.requests) == 3
+
+
+def test_gives_up_after_bounded_retries(server):
+    err = {"error": {"message": "Parsing failed", "type": "invalid_request_error", "code": "output_parse_failed"}}
+    s = server([(400, err)] * 4)
+    with pytest.raises(ApiError) as info:
+        OpenAICompatClient("k", url=s.url).messages.create(model="m", messages=[{"role": "user", "content": "x"}])
+    assert info.value.code == "output_parse_failed" and len(s.requests) == 4
 
 
 def test_other_400_is_raised_not_retried(server):

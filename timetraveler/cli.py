@@ -30,7 +30,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "--max-output-chars",
             type=int,
             default=None,
-            help="cap on each tool result (default 8000 for groq's free token limits, else 20000)",
+            help="cap on each tool result (default 4000 for groq's free token limits, else 20000)",
         )
         s.add_argument("-v", "--verbose", action="store_true", help="show the tool calls the model made")
     return p
@@ -48,7 +48,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
         provider = resolve_provider(args.provider)
-        cap = args.max_output_chars or (8_000 if provider == "groq" else 20_000)
+        cap = args.max_output_chars or (4_000 if provider == "groq" else 20_000)
         repo = Repo(args.repo, max_output_chars=cap)
         agent = Agent(repo, model=args.model, provider=provider)
         _ = agent.client  # fail fast on a missing API key, before any git work
