@@ -7,6 +7,7 @@ import sys
 
 from .agent import Agent, format_verification
 from .gitrepo import GitError, Repo
+from .http_client import ApiError, resolve_provider
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -18,7 +19,19 @@ def _build_parser() -> argparse.ArgumentParser:
     chat = sub.add_parser("chat", help="interactive session with follow-up questions")
     for s in (ask, chat):
         s.add_argument("--repo", default=".", help="path to a local git repository (default: current dir)")
-        s.add_argument("--model", default=None, help="override the Claude model id")
+        s.add_argument(
+            "--provider",
+            choices=["groq", "anthropic"],
+            default=None,
+            help="LLM provider (default: groq if GROQ_API_KEY is set, else anthropic)",
+        )
+        s.add_argument("--model", default=None, help="override the provider's default model id")
+        s.add_argument(
+            "--max-output-chars",
+            type=int,
+            default=None,
+            help="cap on each tool result (default 8000 for groq's free token limits, else 20000)",
+        )
         s.add_argument("-v", "--verbose", action="store_true", help="show the tool calls the model made")
     return p
 
@@ -34,13 +47,14 @@ def _print_answer(answer, verbose: bool) -> None:
 def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     try:
-        repo = Repo(args.repo)
-    except GitError as exc:
+        provider = resolve_provider(args.provider)
+        cap = args.max_output_chars or (8_000 if provider == "groq" else 20_000)
+        repo = Repo(args.repo, max_output_chars=cap)
+        agent = Agent(repo, model=args.model, provider=provider)
+        _ = agent.client  # fail fast on a missing API key, before any git work
+    except (GitError, ApiError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
-
-    kwargs = {"model": args.model} if args.model else {}
-    agent = Agent(repo, **kwargs)
 
     try:
         if args.command == "ask":

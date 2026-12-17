@@ -36,6 +36,22 @@ def _run(cwd, *args, **env):
 
 
 @pytest.fixture()
+def server():
+    from fake_server import FakeServer
+
+    servers = []
+
+    def make(replies):
+        s = FakeServer(replies)
+        servers.append(s)
+        return s
+
+    yield make
+    for s in servers:
+        s.close()
+
+
+@pytest.fixture()
 def sample_repo(tmp_path):
     """A tiny repo with a known three-commit history for `fetch` in client.py."""
     root = tmp_path / "repo"

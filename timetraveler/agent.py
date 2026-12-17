@@ -53,14 +53,16 @@ class Agent:
         self,
         repo: Repo,
         client: Any = None,
-        model: str = DEFAULT_MODEL,
+        model: str | None = None,
         max_iterations: int = 20,
         max_tokens: int = 16000,
+        provider: str | None = None,
     ):
         self.repo = repo
         self.tools = ToolBox(repo)
         self._client = client
-        self.model = model
+        self.provider = provider
+        self._model = model
         self.max_iterations = max_iterations
         self.max_tokens = max_tokens
         self.messages: list[dict] = []
@@ -71,8 +73,12 @@ class Agent:
     @property
     def client(self) -> Any:
         if self._client is None:
-            self._client = make_client()  # SDK if importable, else stdlib HTTP client
+            self._client = make_client(self.provider)  # Groq, or Claude via SDK/urllib
         return self._client
+
+    @property
+    def model(self) -> str:
+        return self._model or getattr(self.client, "default_model", None) or DEFAULT_MODEL
 
     # ------------------------------------------------------------------ api
     def ask(self, question: str) -> Answer:

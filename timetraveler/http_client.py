@@ -1,12 +1,16 @@
-"""Minimal Claude Messages API client using only the Python standard library.
+"""Standard-library HTTP plumbing and client selection.
 
-Used when the official ``anthropic`` SDK cannot be imported (for example when
-Windows Smart App Control blocks the SDK's native ``jiter`` extension). It
-exposes the same ``client.messages.create(...)`` shape the agent needs.
+Two clients share the same ``client.messages.create(...)`` shape that the agent
+uses (Anthropic-style requests and responses):
+
+* ``HttpClient``         - Claude Messages API (this file)
+* ``OpenAICompatClient`` - Groq and other OpenAI-compatible APIs (openai_compat.py)
+
+Both use only the Python standard library, so nothing native has to load
+(Windows Smart App Control can block the official SDK's ``jiter`` extension).
 
 Response content blocks are ``dict`` subclasses with attribute access, so they
-can be appended to the conversation and re-sent to the API unchanged (which
-matters for thinking blocks).
+can be appended to the conversation and re-sent to the API unchanged.
 """
 
 from __future__ import annotations
@@ -24,10 +28,11 @@ RETRY_STATUSES = {408, 409, 429, 500, 502, 503, 504, 529}
 
 
 class ApiError(Exception):
-    def __init__(self, status: int, error_type: str | None, message: str):
+    def __init__(self, status: int, error_type: str | None, message: str, code: str | None = None):
         super().__init__(f"{status} {error_type or 'error'}: {message}")
         self.status = status
         self.type = error_type
+        self.code = code
 
 
 class Block(dict):
@@ -40,11 +45,11 @@ class Block(dict):
             raise AttributeError(name) from None
 
 
-def _wrap(value: Any) -> Any:
+def wrap(value: Any) -> Any:
     if isinstance(value, dict):
-        return Block({k: _wrap(v) for k, v in value.items()})
+        return Block({k: wrap(v) for k, v in value.items()})
     if isinstance(value, list):
-        return [_wrap(v) for v in value]
+        return [wrap(v) for v in value]
     return value
 
 
@@ -52,19 +57,76 @@ class Response:
     def __init__(self, data: dict):
         self.id = data.get("id")
         self.stop_reason = data.get("stop_reason")
-        self.content = _wrap(data.get("content", []))
-        self.usage = _wrap(data.get("usage", {}))
+        self.content = wrap(data.get("content", []))
+        self.usage = wrap(data.get("usage") or {})
 
 
-class _Messages:
-    def __init__(self, client: "HttpClient"):
+class Messages:
+    """``client.messages`` namespace: ``create`` delegates to the owning client."""
+
+    def __init__(self, client: Any):
         self._client = client
 
     def create(self, **params: Any) -> Response:
-        return Response(self._client.post(params))
+        return self._client.create_message(**params)
+
+
+def post_json(
+    url: str,
+    headers: dict[str, str],
+    body: dict,
+    timeout: float = 600.0,
+    max_retries: int = 2,
+    max_delay: float = 30.0,
+) -> dict:
+    """POST JSON, retrying rate limits, overloads and connection errors."""
+    payload = json.dumps(body).encode("utf-8")
+    attempt = 0
+    while True:
+        request = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raw = exc.read().decode("utf-8", errors="replace")
+            error = parse_error(exc.code, raw)
+            if exc.code in RETRY_STATUSES and attempt < max_retries:
+                time.sleep(_delay(attempt, exc.headers.get("retry-after"), max_delay))
+                attempt += 1
+                continue
+            raise error from None
+        except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+            if attempt < max_retries:
+                time.sleep(_delay(attempt, None, max_delay))
+                attempt += 1
+                continue
+            raise ApiError(0, "connection_error", str(getattr(exc, "reason", exc))) from None
+
+
+def parse_error(status: int, raw: str) -> ApiError:
+    try:
+        err = json.loads(raw).get("error", {})
+        if isinstance(err, str):
+            return ApiError(status, None, err)
+        return ApiError(status, err.get("type"), err.get("message", raw), err.get("code"))
+    except (ValueError, AttributeError):
+        return ApiError(status, None, raw[:500])
+
+
+def _delay(attempt: int, retry_after: str | None, max_delay: float) -> float:
+    if retry_after:
+        try:
+            return min(float(retry_after), max_delay)
+        except ValueError:
+            pass
+    return min(0.5 * (2**attempt), 8.0)
 
 
 class HttpClient:
+    """Claude Messages API over urllib."""
+
+    default_model = "claude-opus-5-5"
+
     def __init__(
         self,
         api_key: str | None = None,
@@ -82,61 +144,40 @@ class HttpClient:
         self.timeout = timeout
         self.max_retries = max_retries
         self.url = url
-        self.messages = _Messages(self)
+        self.messages = Messages(self)
+
+    def create_message(self, **params: Any) -> Response:
+        return Response(self.post(params))
 
     def post(self, body: dict) -> dict:
-        payload = json.dumps(body).encode("utf-8")
         headers = {
             "content-type": "application/json",
             "x-api-key": self.api_key,
             "anthropic-version": API_VERSION,
         }
-        attempt = 0
-        while True:
-            request = urllib.request.Request(self.url, data=payload, headers=headers, method="POST")
-            try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as resp:
-                    return json.loads(resp.read().decode("utf-8"))
-            except urllib.error.HTTPError as exc:
-                status = exc.code
-                raw = exc.read().decode("utf-8", errors="replace")
-                retry_after = exc.headers.get("retry-after")
-                error = _parse_error(status, raw)
-                if status in RETRY_STATUSES and attempt < self.max_retries:
-                    time.sleep(_delay(attempt, retry_after))
-                    attempt += 1
-                    continue
-                raise error from None
-            except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
-                if attempt < self.max_retries:
-                    time.sleep(_delay(attempt, None))
-                    attempt += 1
-                    continue
-                raise ApiError(0, "connection_error", str(getattr(exc, "reason", exc))) from None
+        return post_json(self.url, headers, body, self.timeout, self.max_retries)
 
 
-def _parse_error(status: int, raw: str) -> ApiError:
-    try:
-        err = json.loads(raw).get("error", {})
-        return ApiError(status, err.get("type"), err.get("message", raw))
-    except (ValueError, AttributeError):
-        return ApiError(status, None, raw[:500])
+def resolve_provider(provider: str | None = None) -> str:
+    chosen = (provider or os.environ.get("TT_PROVIDER") or "").lower()
+    if chosen:
+        if chosen not in ("groq", "anthropic"):
+            raise ValueError(f"Unknown provider {chosen!r} (use 'groq' or 'anthropic')")
+        return chosen
+    return "groq" if os.environ.get("GROQ_API_KEY") else "anthropic"
 
 
-def _delay(attempt: int, retry_after: str | None) -> float:
-    if retry_after:
-        try:
-            return min(float(retry_after), 30.0)
-        except ValueError:
-            pass
-    return min(0.5 * (2**attempt), 8.0)
+def make_client(provider: str | None = None) -> Any:
+    """Build the LLM client. Groq (free tier) or Claude (SDK if it loads, else urllib)."""
+    if resolve_provider(provider) == "groq":
+        from .openai_compat import OpenAICompatClient
 
-
-def make_client() -> Any:
-    """Official SDK if it loads, otherwise the standard-library client."""
+        return OpenAICompatClient.for_groq()
     try:
         import anthropic
 
-        return anthropic.Anthropic()
+        client = anthropic.Anthropic()
+        client.default_model = HttpClient.default_model
+        return client
     except (ImportError, OSError):
         return HttpClient()

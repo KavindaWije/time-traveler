@@ -29,7 +29,8 @@ class GitError(Exception):
 
 
 class Repo:
-    def __init__(self, path: str | os.PathLike[str]):
+    def __init__(self, path: str | os.PathLike[str], max_output_chars: int = MAX_OUTPUT_CHARS):
+        self.max_output_chars = max_output_chars
         candidate = Path(path).expanduser().resolve()
         if not candidate.is_dir():
             raise GitError(f"Not a directory: {candidate}")
@@ -59,7 +60,7 @@ class Repo:
         if proc.returncode not in ok_codes:
             message = (proc.stderr or proc.stdout).strip()
             raise GitError(message or f"git exited with status {proc.returncode}")
-        return truncate(proc.stdout) if cap else proc.stdout
+        return truncate(proc.stdout, self.max_output_chars) if cap else proc.stdout
 
     # ----------------------------------------------------------- validation
     @staticmethod

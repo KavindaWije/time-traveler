@@ -20,19 +20,30 @@ Ask questions about a git repository ("why does `fetch` retry 3 times?") and get
 
 ## Run
 
+Free option (Groq): create a free key at https://console.groq.com (API Keys), then in PowerShell:
+
 ```
 py -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-set ANTHROPIC_API_KEY=sk-ant-...    # PowerShell: $env:ANTHROPIC_API_KEY = "sk-ant-..."
+$env:GROQ_API_KEY = "gsk_..."        # never commit or share this
 .venv\Scripts\python -m timetraveler ask --repo C:\path\to\repo "Why does parse_config retry 3 times?"
 .venv\Scripts\python -m timetraveler chat --repo C:\path\to\repo
 ```
+
+With `GROQ_API_KEY` set, Groq is used automatically. Pick another model with `--model` or `$env:GROQ_MODEL` (default `llama-3.3-70b-versatile`; check console.groq.com/docs/models if it has been retired). To use Claude instead: `$env:ANTHROPIC_API_KEY = "sk-ant-..."` and `--provider anthropic`.
+
+Free-tier note: prompts are sent to Groq's servers, so try it on non-private repos first. Free tiers have rate limits; requests that hit them are retried automatically.
 
 Paste code to explain with `... ask --repo . -` and pipe the code into stdin.
 
 ## LLM client
 
-`timetraveler/http_client.py` picks the client automatically: the official `anthropic` SDK when it imports, otherwise a small standard-library HTTP client (same `messages.create` interface, retries on 429/5xx/529). The fallback exists because Windows Smart App Control can block the SDK's native `jiter` extension. The HTTP client needs `ANTHROPIC_API_KEY`.
+The agent speaks one Anthropic-style interface and `make_client()` (in `timetraveler/http_client.py`) picks the backend:
+
+- **Groq** (`openai_compat.py`): translates to/from the OpenAI chat format. Standard library only.
+- **Claude**: the official `anthropic` SDK when it imports, otherwise a small standard-library HTTP client. The fallback exists because Windows Smart App Control can block the SDK's native `jiter` extension.
+
+All backends retry rate limits and overloads. Tool output is capped at 8000 characters on Groq (free-tier token limits) and 20000 otherwise (`--max-output-chars`).
 
 ## Tests
 
