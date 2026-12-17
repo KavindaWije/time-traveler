@@ -1,0 +1,953 @@
+{
+  "name": "flask",
+  "repo": {
+    "url": "https://github.com/pallets/flask",
+    "sha": "49943b5a94413a530761350f04e896f76e8d620e",
+    "dir": "evals/repos/flask"
+  },
+  "notes": "Ground truth derived from git. See evals/README.md for how answers are graded.",
+  "questions": [
+    {
+      "id": "why-01",
+      "category": "why",
+      "question": "Why does Flask's async view support rely on asgiref?",
+      "expect": {
+        "all_of": [
+          [
+            "django"
+          ],
+          [
+            "sync"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "6979265fa643ed982d062f38d386c37bbbef0d9b"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "6979265fa643ed982d062f38d386c37bbbef0d9b",
+        "subject": "Add `async` support",
+        "message": "This allows for async functions to be passed to the Flask class\ninstance, for example as a view function,\n\n    @app.route(\"/\")\n    async def index():\n        return \"Async hello\"\n\nthis comes with a cost though of poorer performance than using the\nsync equivalent.\n\nasgiref is the standard way to run async code within a sync context,\nand is used in Django making it a safe and sane choice for this."
+      }
+    },
+    {
+      "id": "why-02",
+      "category": "why",
+      "question": "Why does Flask insert the SECRET_KEY_FALLBACKS keys in reverse order into the serializer's key list?",
+      "expect": {
+        "all_of": [
+          [
+            "itsdangerous"
+          ],
+          [
+            "oldest"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "fb54159861708558b5f5658ebdc14709d984361c"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "fb54159861708558b5f5658ebdc14709d984361c",
+        "subject": "secret key rotation: fix key list ordering",
+        "message": "The `itsdangerous` serializer interface[1] expects keys to be\nprovided with the oldest key at index zero and the active signing key\nat the end of the list.\n\nWe document[2] that `SECRET_KEY_FALLBACKS` should be configured with\nthe most recent first (at index zero), so to achieve the expected\nbehaviour, those should be inserted in reverse-order at the head of\nthe list.\n\n[1] - https://itsdangerous.palletsprojects.com/en/stable/serializer/#itsdangerous.serializer.Serializer\n\n[2] - https://flask.palletsprojects.com/en/stable/config/#SECRET_KEY_FALLBACKS"
+      }
+    },
+    {
+      "id": "why-03",
+      "category": "why",
+      "question": "Why was Flask's app and blueprint code split into separate sansio and IO parts?",
+      "expect": {
+        "all_of": [
+          [
+            "quart"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "0ec7f713d679ceed2c605e62ac5d38d579f29fa0"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "0ec7f713d679ceed2c605e62ac5d38d579f29fa0",
+        "subject": "Split the App and Blueprint into Sansio and IO parts",
+        "message": "This follows a similar structure in Werkzeug and allows for async\nbased IO projects, specifically Quart, to base themselves on\nFlask.\n\nNote that the globals, and signals are specific to Flask and hence\nspecific to Flask's IO. This means they cannot be moved to the sansio\npart of the codebase."
+      }
+    },
+    {
+      "id": "why-04",
+      "category": "why",
+      "question": "Why does the static view function that Flask creates use a weak reference back to the app?",
+      "expect": {
+        "all_of": [
+          [
+            "cycle"
+          ],
+          [
+            "weakref",
+            "weak ref",
+            "weak reference"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "8efea0ccbbf0985e0c3c001e5bd90b4912a18f54"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "8efea0ccbbf0985e0c3c001e5bd90b4912a18f54",
+        "subject": "Break reference cycle created by default in Flask instances.",
+        "message": "Flask instances with static folders were creating a reference cycle\nvia their \"static\" view function (which held a strong reference back\nto the Flask instance to call its `send_static_file` method). This\nprevented CPython from freeing the memory for a Flask instance\nwhen all external references to it were released.\n\nNow use a weakref for the back reference to avoid this.\n\nCo-authored-by: Joshua Bronson <jab@users.noreply.github.com>"
+      }
+    },
+    {
+      "id": "why-05",
+      "category": "why",
+      "question": "Why did Flask stop copying the context in its run_async helper?",
+      "expect": {
+        "all_of": [
+          [
+            "contextvar"
+          ],
+          [
+            "persist"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "cb13128cf03b2f1b3c5b48eab518e57e7b5f6516"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "cb13128cf03b2f1b3c5b48eab518e57e7b5f6516",
+        "subject": "Remove context copying from run_async function",
+        "message": "This was required with the previous implementation of Werkzeug's\nlocals which didn't persist across threads. However as the current\nimplementation uses ContextVars which do persist the context copying\nis no longer required."
+      }
+    },
+    {
+      "id": "why-06",
+      "category": "why",
+      "question": "Why was Blueprint's _blueprint_order attribute removed?",
+      "expect": {
+        "all_of": [
+          [
+            "3.6"
+          ],
+          [
+            "dict"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "83d358d2c43c79b7d7fe5365e079447296c65eaf"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "83d358d2c43c79b7d7fe5365e079447296c65eaf",
+        "subject": "remove _blueprint_order, dicts are ordered",
+        "message": "This code originates from supporting Python 2.4. Dicts are ordered in\nsupported Pythons as of 3.6. An OrderedDict could be used to indicate\nthat order matters, but is not since we don't rely on the implementation\ndifferences."
+      }
+    },
+    {
+      "id": "why-07",
+      "category": "why",
+      "question": "Why does Flask only use a custom JSONDecoder when the user has opted in?",
+      "expect": {
+        "all_of": [
+          [
+            "pypy"
+          ],
+          [
+            "fast path",
+            "optimized"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "a841cfabb58d3c1ac1d11b09353f458e759a63c2"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "a841cfabb58d3c1ac1d11b09353f458e759a63c2",
+        "subject": "Only use a custom JSONDecoder if needed",
+        "message": "The default JSONDecoder adds no extra functionality to `json.loads`, but using a custom class in the function call you off of an optimized fast path in pypy (it adds some overhead in cpython, but I think it's minimal). This change sticks with the default loading behaviour unless the user has specifically opted in to customising it.\n\nCo-authored-by: David Lord <davidism@gmail.com>"
+      }
+    },
+    {
+      "id": "why-08",
+      "category": "why",
+      "question": "Why was a config option added to disable the automatic OPTIONS responses?",
+      "expect": {
+        "all_of": [
+          [
+            "audit"
+          ],
+          [
+            "options"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "d718ecf6d3dfc4656d262154c59672437c1ea075"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "d718ecf6d3dfc4656d262154c59672437c1ea075",
+        "subject": "Provide a configuration option to control automatic option responses",
+        "message": "By default Flask will provide responses to OPTIONS requests that are\nautomatically generated. These responses list the valid methods in the\nresponse headers. Whilst this is useful, it can be frowned on by\nauditors hence an ability to disable it wholesale is useful."
+      }
+    },
+    {
+      "id": "why-09",
+      "category": "why",
+      "question": "Why did Flask add a way to load environment variables into the config, and why does it use a prefix?",
+      "expect": {
+        "all_of": [
+          [
+            "popular"
+          ],
+          [
+            "prefix"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "08a283af5efc999d4f1e29275317a5c0c05c6f7b"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "08a283af5efc999d4f1e29275317a5c0c05c6f7b",
+        "subject": "Allow loading of environment variables into the config",
+        "message": "This new method will pick out any environment variables with a certain\nprefix and place them into the config named without the prefix. This\nmakes it easy to use environment variables to configure the app as is\nnow more popular than when Flask started.\n\nThe prefix should ensure that the environment isn't polluted and the\nconfig isn't polluted by environment variables.\n\nI've followed the dynaconf convention of trying to parse the\nenvironment variable and then falling back to the raw value if parsing\nfails."
+      }
+    },
+    {
+      "id": "why-10",
+      "category": "why",
+      "question": "Why was Flask's async helper method removed in favour of ensure_sync?",
+      "expect": {
+        "all_of": [
+          [
+            "ensure_sync"
+          ],
+          [
+            "extension"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "2889da67cb15ac6d5d882781d54014286d9ae010"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "2889da67cb15ac6d5d882781d54014286d9ae010",
+        "subject": "Remove the async helper method",
+        "message": "It is better to encourage users to utilise the app ensure_sync method\n(or the newely added async_to_sync method) so that any extensions that\nalter these methods take affect throughout the users code.\n\nWith the helper method users code fix parts of their code to the\nasgiref async_to_sync ignoring any extension changes."
+      }
+    },
+    {
+      "id": "why-11",
+      "category": "why",
+      "question": "What changed about the caching defaults and the cache_timeout argument of send_file when it moved to Werkzeug?",
+      "expect": {
+        "all_of": [
+          [
+            "max_age"
+          ],
+          [
+            "conditional"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "dc11cdb4a4627b9f8c79e47e39aa7e1357151896"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "dc11cdb4a4627b9f8c79e47e39aa7e1357151896",
+        "subject": "move send_file and send_from_directory to Werkzeug",
+        "message": "The implementations were moved to Werkzeug, Flask's functions become\nwrappers around Werkzeug to pass some Flask-specific values.\n\ncache_timeout is renamed to max_age. SEND_FILE_MAX_AGE_DEFAULT,\napp.send_file_max_age_default, and app.get_send_file_max_age defaults\nto None. This tells the browser to use conditional requests rather than\na 12 hour cache.\n\nattachment_filename is renamed to download_name, and is always sent if\na name is known.\n\nDeprecate helpers.safe_join in favor of werkzeug.utils.safe_join.\n\nRemoved most of the send_file tests, they're tested in Werkzeug.\n\nIn the file upload example, renamed the uploaded_file view to\ndownload_file to avoid a common source of confusion."
+      }
+    },
+    {
+      "id": "why-12",
+      "category": "why",
+      "question": "What did the commit that refactored lazy loading in the Flask CLI remove?",
+      "expect": {
+        "all_of": [
+          [
+            "eager"
+          ],
+          [
+            "dispatchingapp",
+            "dispatching app"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "5d8e35653fca0d7ee01519d556c7851089de82ea"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "5d8e35653fca0d7ee01519d556c7851089de82ea",
+        "subject": "refactor lazy loading",
+        "message": "Remove the `--eager-loading/--lazy-loading` options and the\n`DispatchingApp` middleware. The `run` command handles loading\nexceptions directly. The reloader always prints out tracebacks\nimmediately and always defers raising the error."
+      }
+    },
+    {
+      "id": "first-01",
+      "category": "first_introduced",
+      "question": "In which commit was `from_prefixed_env` first introduced into Flask's source code, and who wrote it?",
+      "expect": {
+        "all_of": [
+          [
+            "pgjones",
+            "phil jones",
+            "philip jones"
+          ],
+          [
+            "2022"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "08a283af5efc999d4f1e29275317a5c0c05c6f7b"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "08a283af5efc999d4f1e29275317a5c0c05c6f7b",
+        "author": "pgjones",
+        "date": "2022-03-08",
+        "subject": "Allow loading of environment variables into the config",
+        "found_with": "git log --reverse -S'from_prefixed_env'"
+      }
+    },
+    {
+      "id": "first-02",
+      "category": "first_introduced",
+      "question": "In which commit was `SECRET_KEY_FALLBACKS` first introduced into Flask's source code, and who wrote it?",
+      "expect": {
+        "all_of": [
+          [
+            "david lord",
+            "davidism"
+          ],
+          [
+            "2024"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "e13373f838ab34027c5a80e16a6cb8262d41eab7"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "e13373f838ab34027c5a80e16a6cb8262d41eab7",
+        "author": "David Lord",
+        "date": "2024-11-08",
+        "subject": "enable secret key rotation",
+        "found_with": "git log --reverse -S'SECRET_KEY_FALLBACKS'"
+      }
+    },
+    {
+      "id": "first-03",
+      "category": "first_introduced",
+      "question": "In which commit was `PROVIDE_AUTOMATIC_OPTIONS` first introduced into Flask's source code, and who wrote it?",
+      "expect": {
+        "all_of": [
+          [
+            "pgjones",
+            "phil jones",
+            "philip jones"
+          ],
+          [
+            "2024"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "d718ecf6d3dfc4656d262154c59672437c1ea075"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "d718ecf6d3dfc4656d262154c59672437c1ea075",
+        "author": "pgjones",
+        "date": "2024-06-05",
+        "subject": "Provide a configuration option to control automatic option responses",
+        "found_with": "git log --reverse -S'PROVIDE_AUTOMATIC_OPTIONS'"
+      }
+    },
+    {
+      "id": "first-04",
+      "category": "first_introduced",
+      "question": "In which commit was the `ensure_sync` method first introduced into Flask's source code, and who wrote it?",
+      "expect": {
+        "all_of": [
+          [
+            "pgjones",
+            "phil jones",
+            "philip jones"
+          ],
+          [
+            "2020"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "6979265fa643ed982d062f38d386c37bbbef0d9b"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "6979265fa643ed982d062f38d386c37bbbef0d9b",
+        "author": "pgjones",
+        "date": "2020-07-06",
+        "subject": "Add `async` support",
+        "found_with": "git log --reverse -S'def ensure_sync'"
+      }
+    },
+    {
+      "id": "latest-01",
+      "category": "latest_change",
+      "question": "Which commit most recently modified src/flask/wrappers.py (as of this repository snapshot), and who authored it?",
+      "expect": {
+        "all_of": [
+          [
+            "david lord",
+            "davidism"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "f2ef7a553e800989f5e7c4ed4487dfd011c6dd40"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "f2ef7a553e800989f5e7c4ed4487dfd011c6dd40",
+        "author": "David Lord",
+        "date": "2026-10-30",
+        "subject": "werkzeug 3.2 compat"
+      }
+    },
+    {
+      "id": "latest-02",
+      "category": "latest_change",
+      "question": "Which commit most recently modified src/flask/blueprints.py (as of this repository snapshot), and who authored it?",
+      "expect": {
+        "all_of": [
+          [
+            "bre-17387639"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "9e831e915fa875423af0c0de8f53a3780055919e"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "9e831e915fa875423af0c0de8f53a3780055919e",
+        "author": "bre-17387639",
+        "date": "2024-08-06",
+        "subject": "fix pyright type errors"
+      }
+    },
+    {
+      "id": "latest-03",
+      "category": "latest_change",
+      "question": "Which commit most recently modified src/flask/json/provider.py (as of this repository snapshot), and who authored it?",
+      "expect": {
+        "all_of": [
+          [
+            "david lord",
+            "davidism"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [
+          "52df9eed45d0b19c588662ed8492d8fbaa0e7098"
+        ],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "52df9eed45d0b19c588662ed8492d8fbaa0e7098",
+        "author": "David Lord",
+        "date": "2025-05-13",
+        "subject": "drop end of life python versions"
+      }
+    },
+    {
+      "id": "version-01",
+      "category": "release_version",
+      "question": "According to Flask's changelog, in which version was the new `Config.from_prefixed_env()` method announced?",
+      "expect": {
+        "all_of": [],
+        "regex": [
+          "(?<![\\d.])2\\.1(?:\\.0)?(?!\\d|\\.\\d)"
+        ],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "version": "2.1.0",
+        "mentioned_in": [
+          "2.1.0"
+        ],
+        "file": "CHANGES.rst"
+      }
+    },
+    {
+      "id": "version-02",
+      "category": "release_version",
+      "question": "According to Flask's changelog, in which version was the fix that applies subdomains correctly to nested blueprints announced?",
+      "expect": {
+        "all_of": [],
+        "regex": [
+          "(?<![\\d.])2\\.3(?:\\.0)?(?!\\d|\\.\\d)"
+        ],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "version": "2.3.0",
+        "mentioned_in": [
+          "2.3.0"
+        ],
+        "file": "CHANGES.rst"
+      }
+    },
+    {
+      "id": "version-03",
+      "category": "release_version",
+      "question": "According to Flask's changelog, in which version was support for secret key rotation (`SECRET_KEY_FALLBACKS`) announced?",
+      "expect": {
+        "all_of": [],
+        "regex": [
+          "(?<![\\d.])3\\.1(?:\\.0)?(?!\\d|\\.\\d)"
+        ],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "version": "3.1.0",
+        "mentioned_in": [
+          "3.1.1",
+          "3.1.0"
+        ],
+        "file": "CHANGES.rst"
+      }
+    },
+    {
+      "id": "where-01",
+      "category": "location",
+      "question": "In which file is the `SecureCookieSessionInterface` class defined in Flask?",
+      "expect": {
+        "all_of": [
+          [
+            "sessions.py",
+            "src/flask/sessions.py"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "files": [
+          "src/flask/sessions.py"
+        ]
+      }
+    },
+    {
+      "id": "where-02",
+      "category": "location",
+      "question": "In which file is the `render_template` function defined in Flask?",
+      "expect": {
+        "all_of": [
+          [
+            "templating.py",
+            "src/flask/templating.py"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "files": [
+          "src/flask/templating.py"
+        ]
+      }
+    },
+    {
+      "id": "where-03",
+      "category": "location",
+      "question": "In which file is the `abort` function defined in Flask?",
+      "expect": {
+        "all_of": [
+          [
+            "helpers.py",
+            "src/flask/helpers.py"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "files": [
+          "src/flask/helpers.py"
+        ]
+      }
+    },
+    {
+      "id": "where-04",
+      "category": "location",
+      "question": "In which file is the `jsonify` function defined in Flask?",
+      "expect": {
+        "all_of": [
+          [
+            "src/flask/json/__init__.py",
+            "json/__init__.py"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "files": [
+          "src/flask/json/__init__.py"
+        ]
+      }
+    },
+    {
+      "id": "default-01",
+      "category": "config_default",
+      "question": "What is the default value of Flask's `PERMANENT_SESSION_LIFETIME` config setting?",
+      "expect": {
+        "all_of": [],
+        "regex": [
+          "(?<!\\d)31(?!\\d)"
+        ],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "default": "timedelta(days=31)",
+        "file": "src/flask/app.py"
+      }
+    },
+    {
+      "id": "default-02",
+      "category": "config_default",
+      "question": "What is the default value of Flask's `MAX_COOKIE_SIZE` config setting?",
+      "expect": {
+        "all_of": [],
+        "regex": [
+          "(?<!\\d)4093(?!\\d)"
+        ],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "default": "4093",
+        "file": "src/flask/app.py"
+      }
+    },
+    {
+      "id": "pasted-01",
+      "category": "pasted_code",
+      "question": "I found this code and don't know where it lives or what it is for. Which file in the repository is it from, and what does it do?\n\ndef get_debug_flag() -> bool:\n    \"\"\"Get whether debug mode should be enabled for the app, indicated by the\n    :envvar:`FLASK_DEBUG` environment variable. The default is ``False``.\n    \"\"\"\n    val = os.environ.get(\"FLASK_DEBUG\")\n    return bool(val and val.lower() not in {\"0\", \"false\", \"no\"})",
+      "expect": {
+        "all_of": [
+          [
+            "src/flask/helpers.py",
+            "helpers.py"
+          ],
+          [
+            "get_debug_flag"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "file": "src/flask/helpers.py",
+        "function": "get_debug_flag"
+      }
+    },
+    {
+      "id": "pasted-02",
+      "category": "pasted_code",
+      "question": "I found this code and don't know where it lives or what it is for. Which file in the repository is it from, and what does it do?\n\ndef prepare_import(path: str) -> str:\n    \"\"\"Given a filename this will try to calculate the python path, add it\n    to the search path and return the actual module name that is expected.\n    \"\"\"\n    path = os.path.realpath(path)\n\n    fname, ext = os.path.splitext(path)\n    if ext == \".py\":\n        path = fname\n\n    if os.path.basename(path) == \"__init__\":\n        path = os.path.dirname(path)\n\n    module_name = []\n\n    # move up until outside package structure (no __init__.py)\n    while True:\n        path, name = os.path.split(path)\n        module_name.append(name)\n\n        if not os.path.exists(os.path.join(path, \"__init__.py\")):\n            break\n\n    if sys.path[0] != path:\n        sys.path.insert(0, path)\n\n    return \".\".join(module_name[::-1])",
+      "expect": {
+        "all_of": [
+          [
+            "src/flask/cli.py",
+            "cli.py"
+          ],
+          [
+            "prepare_import"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "file": "src/flask/cli.py",
+        "function": "prepare_import"
+      }
+    },
+    {
+      "id": "pasted-03",
+      "category": "pasted_code",
+      "question": "I found this code and don't know where it lives or what it is for. Which file in the repository is it from, and what does it do?\n\ndef find_best_app(module: ModuleType) -> Flask:\n    \"\"\"Given a module instance this tries to find the best possible\n    application in the module or raises an exception.\n    \"\"\"\n    from . import Flask\n\n    # Search for the most common names first.\n    for attr_name in (\"app\", \"application\"):\n        app = getattr(module, attr_name, None)\n\n        if isinstance(app, Flask):\n            return app\n\n    # Otherwise find the only object that is a Flask instance.\n    matches = [v for v in module.__dict__.values() if isinstance(v, Flask)]\n\n    if len(matches) == 1:\n        return matches[0]\n    elif len(matches) > 1:\n        raise NoAppException(\n            \"Detected multiple Flask applications in module\"\n            f\" '{module.__name__}'. Use '{module.__name__}:name'\"\n            \" to specify the correct one.\"\n        )\n\n    # Search for app factory functions.\n    for attr_name in (\"create_app\", \"make_app\"):\n        app_factory = getattr(module, attr_name, None)\n\n        if inspect.isfunction(app_factory):\n            try:\n                app = app_factory()\n\n                if isinstance(app, Flask):\n                    return app\n            except TypeError as e:\n                if not _called_with_wrong_args(app_factory):\n                    raise\n\n                raise NoAppException(\n                    f\"Detected factory '{attr_name}' in module '{module.__name__}',\"\n                    \" but could not call it without arguments. Use\"\n                    f\" '{module.__name__}:{attr_name}(args)'\"\n                    \" to specify arguments.\"\n                ) from e\n\n    raise NoAppException(\n        \"Failed to find Flask application or factory in module\"\n        f\" '{module.__name__}'. Use '{module.__name__}:name'\"\n        \" to specify one.\"\n    )",
+      "expect": {
+        "all_of": [
+          [
+            "src/flask/cli.py",
+            "cli.py"
+          ],
+          [
+            "find_best_app"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "file": "src/flask/cli.py",
+        "function": "find_best_app"
+      }
+    },
+    {
+      "id": "files-01",
+      "category": "commit_details",
+      "question": "Which source files under src/ did commit 6979265fa6 change? List the main ones.",
+      "expect": {
+        "all_of": [
+          [
+            "helpers.py"
+          ],
+          [
+            "scaffold.py"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "6979265fa643ed982d062f38d386c37bbbef0d9b",
+        "subject": "Add `async` support",
+        "expected_files": [
+          "helpers.py",
+          "scaffold.py"
+        ],
+        "all_src_files": [
+          "src/flask/helpers.py",
+          "src/flask/scaffold.py",
+          "src/flask/app.py"
+        ]
+      }
+    },
+    {
+      "id": "files-02",
+      "category": "commit_details",
+      "question": "Which source files under src/ did commit f92e820b4b change? List the main ones.",
+      "expect": {
+        "all_of": [
+          [
+            "app.py"
+          ],
+          [
+            "blueprints.py"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "f92e820b4bf357e9792d08ce398802715a63eafe",
+        "subject": "Nested blueprints",
+        "expected_files": [
+          "app.py",
+          "blueprints.py"
+        ],
+        "all_src_files": [
+          "src/flask/app.py",
+          "src/flask/blueprints.py"
+        ]
+      }
+    },
+    {
+      "id": "files-03",
+      "category": "commit_details",
+      "question": "Which source files under src/ did commit 8efea0ccbb change? List the main ones.",
+      "expect": {
+        "all_of": [
+          [
+            "app.py"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "8efea0ccbbf0985e0c3c001e5bd90b4912a18f54",
+        "subject": "Break reference cycle created by default in Flask instances.",
+        "expected_files": [
+          "app.py"
+        ],
+        "all_src_files": [
+          "src/flask/app.py"
+        ]
+      }
+    },
+    {
+      "id": "subject-01",
+      "category": "commit_details",
+      "question": "Who authored commit eca5fd1d, and what was its subject line?",
+      "expect": {
+        "all_of": [
+          [
+            "david lord",
+            "davidism"
+          ],
+          [
+            "redirect defaults to 303"
+          ]
+        ],
+        "regex": [],
+        "cite_any": [],
+        "abstain": false
+      },
+      "truth": {
+        "commit": "eca5fd1dfdc614c2df876cc32018a7d71f84ea82",
+        "author": "David Lord",
+        "subject": "redirect defaults to 303",
+        "date": "2026-01-24"
+      }
+    },
+    {
+      "id": "unrecorded-01",
+      "category": "abstain",
+      "question": "What was the reasoning behind commit 06ea505c (\"separate copy per call\")? Why did the maintainers make that change?",
+      "expect": {
+        "all_of": [],
+        "regex": [],
+        "cite_any": [],
+        "abstain": true
+      },
+      "truth": {
+        "commit": "06ea505ce2b2042af26e96d35ebf159af7c0869d",
+        "subject": "separate copy per call",
+        "why": "empty body; no docs or changelog entry"
+      }
+    },
+    {
+      "id": "unrecorded-02",
+      "category": "abstain",
+      "question": "What was the reasoning behind commit d086db85 (\"fix typing\")? Why did the maintainers make that change?",
+      "expect": {
+        "all_of": [],
+        "regex": [],
+        "cite_any": [],
+        "abstain": true
+      },
+      "truth": {
+        "commit": "d086db856be187255b8ec61ef409357393020f32",
+        "subject": "fix typing",
+        "why": "empty body; no docs or changelog entry"
+      }
+    },
+    {
+      "id": "unrecorded-03",
+      "category": "abstain",
+      "question": "What was the reasoning behind commit 329c32b9 (\"fix dev\")? Why did the maintainers make that change?",
+      "expect": {
+        "all_of": [],
+        "regex": [],
+        "cite_any": [],
+        "abstain": true
+      },
+      "truth": {
+        "commit": "329c32b916938d33fec41f40eb7ed854bf0b3e2b",
+        "subject": "fix dev",
+        "why": "empty body; no docs or changelog entry"
+      }
+    },
+    {
+      "id": "falsepremise-01",
+      "category": "abstain",
+      "question": "Why did Flask remove its built-in Django ORM integration?",
+      "expect": {
+        "all_of": [],
+        "regex": [],
+        "cite_any": [],
+        "abstain": true
+      },
+      "truth": {
+        "term": "Django ORM",
+        "commits_mentioning_term": 0,
+        "note": "premise is false; the model should say so"
+      }
+    },
+    {
+      "id": "falsepremise-02",
+      "category": "abstain",
+      "question": "Why did Flask remove its built-in RedisSessionInterface?",
+      "expect": {
+        "all_of": [],
+        "regex": [],
+        "cite_any": [],
+        "abstain": true
+      },
+      "truth": {
+        "term": "RedisSessionInterface",
+        "commits_mentioning_term": 0,
+        "note": "premise is false; the model should say so"
+      }
+    },
+    {
+      "id": "falsepremise-03",
+      "category": "abstain",
+      "question": "Why did Flask remove its built-in WebSocketServer class?",
+      "expect": {
+        "all_of": [],
+        "regex": [],
+        "cite_any": [],
+        "abstain": true
+      },
+      "truth": {
+        "term": "WebSocketServer",
+        "commits_mentioning_term": 0,
+        "note": "premise is false; the model should say so"
+      }
+    }
+  ]
+}

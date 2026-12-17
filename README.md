@@ -55,6 +55,10 @@ The agent speaks one Anthropic-style interface and `make_client()` (in `timetrav
 
 All backends retry rate limits and overloads. Groq's free tier allows about 8000 tokens per minute, so on Groq tool output is capped at 4000 characters, each request is trimmed to roughly 5000 tokens (oldest tool output first) and rate limits are waited out automatically and 20000 otherwise (`--max-output-chars`).
 
+## Measuring accuracy
+
+`evals/` has 41 questions about Flask whose answers are proven by git (who, when, why, which release, where, plus questions that must be refused). `python -m timetraveler.evaluation run --out evals/results/x.jsonl --limit 5` runs them and `report` compares models. See [evals/README.md](evals/README.md).
+
 ## Tests
 
 ```

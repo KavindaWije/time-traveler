@@ -49,6 +49,14 @@ class Answer:
     tool_calls: list[tuple[str, dict]] = field(default_factory=list)
     stop_reason: str | None = None
     iterations: int = 0
+    tokens: int = 0  # total tokens the provider reported for this question (0 if unknown)
+
+
+def _tokens_in(usage: Any) -> int:
+    if not usage:
+        return 0
+    get = usage.get if isinstance(usage, dict) else (lambda k, d=0: getattr(usage, k, d))
+    return int(get("total_tokens", 0) or (get("input_tokens", 0) or 0) + (get("output_tokens", 0) or 0))
 
 
 class Agent:
@@ -91,6 +99,7 @@ class Agent:
         repairs = 0
         stop_reason: str | None = None
         text = ""
+        tokens = 0
 
         while iterations < self.max_iterations:
             iterations += 1
@@ -104,6 +113,7 @@ class Agent:
                 messages=self.messages,
             )
             stop_reason = response.stop_reason
+            tokens += _tokens_in(getattr(response, "usage", None))
             self.messages.append({"role": "assistant", "content": response.content})
 
             if stop_reason == "tool_use":
@@ -129,14 +139,14 @@ class Agent:
 
             verification = self._verify(text)
             if verification.ok or repairs >= MAX_REPAIRS:
-                return Answer(text, verification, calls, stop_reason, iterations)
+                return Answer(text, verification, calls, stop_reason, iterations, tokens)
             repairs += 1
             self.messages.append({"role": "user", "content": _repair_message(verification)})
 
         verification = self._verify(text)
         if not text:
             text = f"Stopped after {iterations} steps without a final answer."
-        return Answer(text, verification, calls, stop_reason, iterations)
+        return Answer(text, verification, calls, stop_reason, iterations, tokens)
 
     # ------------------------------------------------------------- internals
     def _verify(self, text: str) -> Verification:
