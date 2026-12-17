@@ -29,6 +29,10 @@ class ToolBox:
         self.repo = repo
         self.seen_commits: set[str] = set()
         self.seen_paths: set[str] = set()
+        # Paths inspected at a revision other than HEAD: their line numbers may not match HEAD.
+        self.historic_paths: set[str] = set()
+        # Everything the tools returned, so the verifier can check quotes and identifiers.
+        self.evidence: list[str] = []
         self._handlers: dict[str, Callable[[dict], str]] = {
             "list_files": self.list_files,
             "read_file": self.read_file,
@@ -46,9 +50,25 @@ class ToolBox:
         handler = self._handlers.get(name)
         if handler is None:
             raise GitError(f"Unknown tool: {name}")
-        output = handler(tool_input or {})
+        tool_input = tool_input or {}
+        output = handler(tool_input)
         self.seen_commits |= full_hashes_in(output)
+        self.evidence.append(output)
+        self._note_historic(name, tool_input)
         return output or "(no output)"
+
+    def _note_historic(self, name: str, args: dict) -> None:
+        path = args.get("path")
+        if not path:
+            return
+        if name in ("show_commit", "function_history", "find_commits_by_content", "git_diff"):
+            historic = True
+        elif name in ("read_file", "git_blame"):
+            historic = (args.get("rev") or "HEAD") != "HEAD"
+        else:
+            historic = False
+        if historic:
+            self.historic_paths.add(path.replace("\\", "/").strip("/"))
 
     # ---------------------------------------------------------------- tools
     def list_files(self, args: dict) -> str:

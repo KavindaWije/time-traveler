@@ -60,6 +60,21 @@ def test_fabricated_hash_triggers_one_repair_round(sample_repo):
     assert "abc1234" in repair_prompt and "does not exist" in repair_prompt
 
 
+def test_invented_function_name_triggers_repair_with_specific_feedback(sample_repo):
+    real = sample_repo.hashes[2][:8]
+    client = FakeClient(
+        [
+            ("tool_use", [tool_use("t1", "git_log", path="client.py")]),
+            ("end_turn", [text(f"In {real} the `retry_with_backoff()` helper was tuned.")]),
+            ("end_turn", [text(f"In {real} the retry count was raised.")]),
+        ]
+    )
+    answer = Agent(sample_repo, client=client).ask("What changed?")
+    assert answer.verification.ok and "retry_with_backoff" not in answer.text
+    repair_prompt = client.requests[2]["messages"][-1]["content"]
+    assert "`retry_with_backoff()`" in repair_prompt and "no tool output" in repair_prompt
+
+
 def test_still_unverified_after_repair_is_reported_not_hidden(sample_repo):
     client = FakeClient(
         [

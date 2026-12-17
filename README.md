@@ -6,7 +6,17 @@ Ask questions about a git repository ("why does `fetch` retry 3 times?") and get
 
 1. Claude gets read-only git tools (`git_log`, `function_history`, `find_commits_by_content`, `show_commit`, `git_blame`, `git_diff`, `search_code`, `read_file`, `list_files`) and decides what to look up.
 2. Every tool runs real `git` on the repo; facts (hashes, dates, authors, diffs) come from git, not the model.
-3. Before you see an answer, every cited commit hash and `path:line` is checked: it must exist in the repo **and** have been returned by a tool during this investigation. If not, the model gets one chance to fix it; anything still unverified is shown as a warning.
+3. Before you see an answer it is checked against the repo and the tool output. If anything fails, the model gets one chance to fix it; whatever is still unverified is shown as a warning.
+
+| Claim in the answer | Check |
+|---|---|
+| commit hash | resolves to a real commit **and** a tool returned it |
+| `path:line`, "path line N" | file exists; line is not past the end of the file (skipped for files inspected at old revisions) |
+| `` `code_name` `` (snake_case, camelCase, `name()`) | appears in tool output or somewhere in the repo |
+| `` `file.py` `` | file exists |
+| "quotes" and `>` blockquotes | appear verbatim (ignoring case, markdown, whitespace) in tool output or in what you typed |
+
+This catches invented hashes, files, functions, classes and quotations. It cannot tell whether an *explanation* is correct, or whether a cited line actually says what the answer claims, so treat the cited evidence as the thing to read.
 
 ## Layout
 

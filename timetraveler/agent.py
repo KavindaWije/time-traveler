@@ -28,6 +28,9 @@ messages and diffs.
 then investigate that location.
 3. Cite evidence. Reference commits by hash (at least 7 characters, copied exactly from \
 tool output) and files as path:line. Never write a hash you did not see in a tool result.
+   Your answer is checked automatically: put a name in `backticks` (function, class, file) only \
+if you saw it in a tool result; use quotation marks or > blockquotes only for text copied \
+exactly from a tool result (commit messages, code); cite line numbers only for lines you read.
 4. Keep facts and inference apart. Say what the commits and diffs state, then label \
 anything you are inferring ("Likely because ..."). The reasoning behind a change is \
 often not recorded; when no commit message or diff explains it, say so plainly instead \
@@ -124,18 +127,23 @@ class Agent:
                 text += "\n\n[Answer was cut off: output limit reached.]"
                 break
 
-            verification = verify_answer(text, self.repo, self.tools)
+            verification = self._verify(text)
             if verification.ok or repairs >= MAX_REPAIRS:
                 return Answer(text, verification, calls, stop_reason, iterations)
             repairs += 1
             self.messages.append({"role": "user", "content": _repair_message(verification)})
 
-        verification = verify_answer(text, self.repo, self.tools)
+        verification = self._verify(text)
         if not text:
             text = f"Stopped after {iterations} steps without a final answer."
         return Answer(text, verification, calls, stop_reason, iterations)
 
     # ------------------------------------------------------------- internals
+    def _verify(self, text: str) -> Verification:
+        # What the user typed (questions, pasted code) may legitimately be quoted back.
+        user_text = "\n".join(m["content"] for m in self.messages if m["role"] == "user" and isinstance(m["content"], str))
+        return verify_answer(text, self.repo, self.tools, extra_evidence=user_text)
+
     def _run_tool(self, block: Any) -> dict:
         try:
             output = self.tools.run(block.name, dict(block.input))
