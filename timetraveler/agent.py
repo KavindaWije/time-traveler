@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .gitrepo import GitError, Repo
+from .http_client import make_client
 from .tools import TOOL_DEFINITIONS, ToolBox
 from .verifier import Verification, verify_answer
 
@@ -70,9 +71,7 @@ class Agent:
     @property
     def client(self) -> Any:
         if self._client is None:
-            import anthropic  # imported lazily so tests and tools work without the SDK
-
-            self._client = anthropic.Anthropic()
+            self._client = make_client()  # SDK if importable, else stdlib HTTP client
         return self._client
 
     # ------------------------------------------------------------------ api

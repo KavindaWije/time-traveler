@@ -23,12 +23,16 @@ Ask questions about a git repository ("why does `fetch` retry 3 times?") and get
 ```
 py -m venv .venv
 .venv\Scripts\python -m pip install -r requirements.txt
-ant auth login                      # or: set ANTHROPIC_API_KEY=...
+set ANTHROPIC_API_KEY=sk-ant-...    # PowerShell: $env:ANTHROPIC_API_KEY = "sk-ant-..."
 .venv\Scripts\python -m timetraveler ask --repo C:\path\to\repo "Why does parse_config retry 3 times?"
 .venv\Scripts\python -m timetraveler chat --repo C:\path\to\repo
 ```
 
 Paste code to explain with `... ask --repo . -` and pipe the code into stdin.
+
+## LLM client
+
+`timetraveler/http_client.py` picks the client automatically: the official `anthropic` SDK when it imports, otherwise a small standard-library HTTP client (same `messages.create` interface, retries on 429/5xx/529). The fallback exists because Windows Smart App Control can block the SDK's native `jiter` extension. The HTTP client needs `ANTHROPIC_API_KEY`.
 
 ## Tests
 
