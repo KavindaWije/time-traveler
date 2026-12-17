@@ -8,6 +8,7 @@ from typing import Any
 
 from .gitrepo import GitError, Repo
 from .http_client import make_client
+from .modes import choose_mode, locate_snippet, split_question_and_code
 from .prefetch import build_digest
 from .tools import TOOL_DEFINITIONS, ToolBox
 from .verifier import Verification, verify_answer
@@ -27,6 +28,13 @@ Your answer is checked automatically.
 question's premise is false, say so plainly; do not invent a rationale.
 - Be concise: a short timeline (oldest first) for why-questions."""
 
+EXPLAIN_PROMPT = """\
+Explain the pasted code clearly and briefly: what it does, step by step, and anything surprising \
+(edge cases, error handling, performance). Explain only what the code itself shows; do not guess \
+why it was written this way or who wrote it - the user can ask for that separately. \
+Use `backticks` only for names that appear in the pasted code."""
+EXPLAIN_MAX_TOKENS = 1200
+
 
 @dataclass
 class Answer:
@@ -36,6 +44,8 @@ class Answer:
     stop_reason: str | None = None
     iterations: int = 0
     tokens: int = 0  # total tokens the provider reported for this question (0 if unknown)
+    mode: str = "investigate"  # or "explain" (fast, no tools)
+    location: str | None = None  # explain mode: where the pasted code was found, "path:line"
 
 
 def _tokens_in(usage: Any) -> int:
@@ -80,7 +90,47 @@ class Agent:
         return self._model or getattr(self.client, "default_model", None) or DEFAULT_MODEL
 
     # ------------------------------------------------------------------ api
-    def ask(self, question: str) -> Answer:
+    def ask(self, question: str, mode: str = "auto") -> Answer:
+        """Answer a question. mode: "auto" (pasted code without a history question -> explain),
+        "explain" (one fast call, no tools) or "investigate" (full tool loop with citations)."""
+        if choose_mode(question, mode) == "explain":
+            return self._explain(question)
+        return self._investigate(question)
+
+    def _explain(self, question: str) -> Answer:
+        _, code = split_question_and_code(question)
+        location = locate_snippet(self.repo, code or question)
+        prompt = question
+        if location:
+            prompt += f"\n\n(This code is in {location} of the repository.)"
+        response = self.client.messages.create(
+            model=self.model,
+            max_tokens=EXPLAIN_MAX_TOKENS,
+            system=EXPLAIN_PROMPT,
+            thinking={"type": "adaptive"},
+            output_config={"effort": "low"},
+            messages=[{"role": "user", "content": prompt}],  # fresh: no history, no tools
+        )
+        text = _text_of(response.content)
+        if response.stop_reason == "refusal":
+            text = text or "The model declined to answer this request."
+        elif response.stop_reason == "max_tokens":
+            text += "\n\n[Answer was cut off: output limit reached.]"
+        # Keep the exchange as plain text so a follow-up ("why was it written this way?")
+        # sees the pasted code.
+        self.messages.append({"role": "user", "content": prompt})
+        self.messages.append({"role": "assistant", "content": text or "(no answer)"})
+        return Answer(
+            text,
+            self._verify(text),
+            stop_reason=response.stop_reason,
+            iterations=1,
+            tokens=_tokens_in(getattr(response, "usage", None)),
+            mode="explain",
+            location=location,
+        )
+
+    def _investigate(self, question: str) -> Answer:
         digest = build_digest(self.tools, question) if self.prefetch else ""
         self.messages.append({"role": "user", "content": f"{question}\n\n{digest}" if digest else question})
         calls: list[tuple[str, dict]] = []

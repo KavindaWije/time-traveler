@@ -32,6 +32,14 @@ def _build_parser() -> argparse.ArgumentParser:
             default=None,
             help="cap on each tool result (default 4000 for groq's free token limits, else 20000)",
         )
+        s.add_argument(
+            "--mode",
+            choices=["auto", "explain", "investigate"],
+            default="auto",
+            help="explain: fast reading of pasted code (one call, a few seconds); investigate: dig through "
+            "git history with cited commits (slower); auto (default): explain for pasted code unless you "
+            "ask why/when/who",
+        )
         s.add_argument("-v", "--verbose", action="store_true", help="show the tool calls the model made")
     return p
 
@@ -41,7 +49,12 @@ def _print_answer(answer, verbose: bool) -> None:
         for name, args in answer.tool_calls:
             print(f"  [tool] {name} {args}", file=sys.stderr)
     print(answer.text)
-    print(f"\n-- {format_verification(answer.verification)}")
+    if answer.mode == "explain":
+        where = f" Found in {answer.location}." if answer.location else ""
+        print(f"\n-- Quick explanation.{where} For its history, ask why it was written this way "
+              "(or use --mode investigate).")
+    if answer.mode == "investigate" or not answer.verification.ok:
+        print(f"\n-- {format_verification(answer.verification)}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -59,7 +72,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "ask":
             question = sys.stdin.read() if args.question == "-" else args.question
-            _print_answer(agent.ask(question), args.verbose)
+            _print_answer(agent.ask(question, args.mode), args.verbose)
         else:
             print(f"Time Traveler on {repo.root}. Empty line or Ctrl+C to quit.")
             while True:
@@ -69,7 +82,7 @@ def main(argv: list[str] | None = None) -> int:
                     break
                 if not question:
                     break
-                _print_answer(agent.ask(question), args.verbose)
+                _print_answer(agent.ask(question, args.mode), args.verbose)
     except Exception as exc:  # surface SDK/network/credential problems cleanly
         print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

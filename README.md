@@ -46,6 +46,22 @@ Free-tier note: prompts are sent to Groq's servers, so try it on non-private rep
 
 Paste code to explain with `... ask --repo . -` and pipe the code into stdin.
 
+### Two answer modes
+
+- **explain** (fast, about 1-5 s): for pasted code. One model call, no tools; `git grep` finds where
+  the code lives in the repo, without the model. It explains what the code does, not its history.
+- **investigate** (slower, 1-3 min on free tiers): the full tool loop through commits, blame and diffs,
+  with every cited commit and file checked against the repo.
+
+`--mode auto` (the default) picks **explain** for pasted code unless your question asks about history
+("why", "when", "who", "changed", ...), and **investigate** otherwise. In `chat`, paste code to get the
+quick explanation, then ask "why was it written this way?" to investigate it.
+Force a mode with `--mode explain` or `--mode investigate`.
+
+Gemini (free): create a key at https://aistudio.google.com/apikey, set `GEMINI_API_KEY`, and pick a
+model with `$env:GEMINI_MODEL` (list them with `.venv\Scripts\python -m timetraveler.llm_models`).
+When both keys are set Gemini is used unless you pass `--provider groq`.
+
 ## LLM client
 
 The agent speaks one Anthropic-style interface and `make_client()` (in `timetraveler/http_client.py`) picks the backend:
