@@ -214,15 +214,15 @@ def test_agent_end_to_end_through_groq_format(server, sample_repo):
 
 
 # ------------------------------------------------------------------- gemini
-def test_provider_selection_prefers_gemini_then_groq(monkeypatch):
+def test_provider_selection_prefers_groq_then_gemini(monkeypatch):
     for var in ("TT_PROVIDER", "GROQ_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
         monkeypatch.delenv(var, raising=False)
     assert resolve_provider() == "anthropic"
-    monkeypatch.setenv("GROQ_API_KEY", "g")
-    assert resolve_provider() == "groq"
     monkeypatch.setenv("GOOGLE_API_KEY", "k")  # either variable name works
     assert resolve_provider() == "gemini"
-    assert resolve_provider("groq") == "groq"  # explicit choice always wins
+    monkeypatch.setenv("GROQ_API_KEY", "g")
+    assert resolve_provider() == "groq"
+    assert resolve_provider("gemini") == "gemini"  # explicit choice always wins
 
 
 def test_gemini_client_settings_and_missing_key(monkeypatch):

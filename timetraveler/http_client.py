@@ -195,15 +195,17 @@ def gemini_key() -> str | None:
 
 
 def resolve_provider(provider: str | None = None) -> str:
-    """Explicit choice wins; otherwise the first free provider that has a key (Gemini, then Groq)."""
+    """Explicit choice wins; otherwise the first free provider that has a key (Groq, then Gemini).
+
+    Groq first: in live tests (Dec 2026) Gemini's free tier was overloaded or out of quota."""
     chosen = (provider or os.environ.get("TT_PROVIDER") or "").lower()
     if chosen:
         if chosen not in PROVIDERS:
             raise ValueError(f"Unknown provider {chosen!r} (use one of: {', '.join(PROVIDERS)})")
         return chosen
-    if gemini_key():
-        return "gemini"
-    return "groq" if os.environ.get("GROQ_API_KEY") else "anthropic"
+    if os.environ.get("GROQ_API_KEY"):
+        return "groq"
+    return "gemini" if gemini_key() else "anthropic"
 
 
 def make_client(provider: str | None = None) -> Any:

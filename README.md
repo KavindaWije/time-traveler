@@ -60,7 +60,7 @@ Force a mode with `--mode explain` or `--mode investigate`.
 
 Gemini (free): create a key at https://aistudio.google.com/apikey, set `GEMINI_API_KEY`, and pick a
 model with `$env:GEMINI_MODEL` (list them with `.venv\Scripts\python -m timetraveler.llm_models`).
-When both keys are set Gemini is used unless you pass `--provider groq`.
+When both keys are set Groq is used unless you pass `--provider gemini`.
 
 ## LLM client
 

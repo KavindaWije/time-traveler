@@ -23,7 +23,7 @@ def _build_parser() -> argparse.ArgumentParser:
             "--provider",
             choices=["gemini", "groq", "anthropic"],
             default=None,
-            help="LLM provider (default: gemini if GEMINI_API_KEY is set, else groq if GROQ_API_KEY is set, else anthropic)",
+            help="LLM provider (default: groq if GROQ_API_KEY is set, else gemini if GEMINI_API_KEY is set, else anthropic)",
         )
         s.add_argument("--model", default=None, help="override the provider's default model id")
         s.add_argument(
