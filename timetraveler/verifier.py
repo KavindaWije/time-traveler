@@ -32,7 +32,8 @@ _QUOTE_RES = [
     re.compile(r'"((?:(?!\n[ \t]*\n)[^"]){20,400})"'),
     re.compile("“((?:(?!\n[ \t]*\n)[^”]){20,400})”"),
 ]
-_QUOTE_EDGE = " .,;:\"'“”‘’*_"
+_SPAN_RE = re.compile('"([^"]+)"|“([^”]+)”')
+_QUOTE_EDGE =" .,;:\"'“”‘’*_"
 _FILE_EXTS = {
     "py", "js", "ts", "tsx", "jsx", "md", "json", "toml", "txt", "yaml", "yml", "cfg", "ini", "html",
     "css", "java", "go", "rs", "c", "cpp", "h", "rb", "sh", "ps1", "lock", "cs", "php", "sql", "xml",
@@ -96,7 +97,11 @@ def extract_quotes(answer: str) -> list[str]:
 
     def flush() -> None:
         if block:
-            quotes.append(" ".join(block))
+            text = " ".join(b for b in block if b)
+            # '> "A" "B"' or '> "text..." (my comment)': check each quoted span on its own and
+            # ignore whatever sits outside the quotation marks.
+            spans = [m.group(1) or m.group(2) for m in _SPAN_RE.finditer(text)]
+            quotes.extend(spans if spans else [text])
             block.clear()
 
     for line in answer.splitlines():
@@ -150,7 +155,8 @@ class _Checker:
             return True
         if "/" not in path:  # a bare file name, e.g. `http_client.py`
             return any(p.rsplit("/", 1)[-1] == path for p in known)
-        return False
+        # a path relative to a package directory, e.g. `flask/sessions.py` for src/flask/sessions.py
+        return any(p.endswith("/" + path) for p in known)
 
     def line_count(self, path: str) -> int | None:
         path = path.replace("\\", "/").lstrip("./")

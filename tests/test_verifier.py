@@ -113,6 +113,41 @@ def test_stray_quote_marks_do_not_swallow_paragraphs(sample_repo):
     assert verify_answer(text, sample_repo, ToolBox(sample_repo)).unfound_quotes == []
 
 
+def test_multiline_quote_from_a_file_read_matches_despite_line_numbers(sample_repo):
+    """Regression (live run): read_file prefixes lines with numbers, which broke multi-line quotes."""
+    box = ToolBox(sample_repo)
+    box.run("read_file", {"path": "client.py"})
+    ok = "> def fetch(url):\n>     # retry because the upstream API times out randomly\n>     for attempt in range(3):"
+    assert verify_answer(ok, sample_repo, box).unfound_quotes == []
+    bad = "> def fetch(url):\n>     # retry because the upstream API never times out\n>     for attempt in range(3):"
+    assert len(verify_answer(bad, sample_repo, box).unfound_quotes) == 1
+
+
+def test_blockquote_with_two_quoted_paragraphs_checks_each_separately(sample_repo):
+    """Regression (live run): the '" "' between two quoted paragraphs was compared as text."""
+    said = "The first long sentence goes right here. And then the second long sentence goes there."
+    answer = '> "The first long sentence goes right here."\n>\n> "And then the second long sentence goes there."'
+    assert verify_answer(answer, sample_repo, ToolBox(sample_repo), extra_evidence=said).unfound_quotes == []
+    altered = answer.replace("second long sentence", "second invented sentence")
+    assert len(verify_answer(altered, sample_repo, ToolBox(sample_repo), extra_evidence=said).unfound_quotes) == 1
+
+
+def test_commentary_after_a_trailing_ellipsis_is_not_treated_as_quoted(sample_repo):
+    """Regression (live run): '> "This is preperation for refa..." (rest of the message was truncated)'."""
+    box = investigated(sample_repo)
+    answer = '> "Retry fetch: upstream API..." (rest of the message was truncated in tool output)'
+    assert verify_answer(answer, sample_repo, box).unfound_quotes == []
+
+
+def test_package_relative_paths_resolve_to_the_real_file(sample_repo):
+    """Regression (live run): `flask/sessions.py` is src/flask/sessions.py."""
+    box = ToolBox(sample_repo)
+    box.seen_paths.add("src/flask/sessions.py")
+    assert verify_answer("See `flask/sessions.py`.", sample_repo, box).unknown_files == []
+    assert verify_answer("See `other/sessions.py`.", sample_repo, box).unknown_files == ["other/sessions.py"]
+    assert verify_answer("See `lask/sessions.py`.", sample_repo, box).unknown_files == ["lask/sessions.py"]  # no partial-name matches
+
+
 def test_short_scare_quotes_are_ignored(sample_repo):
     assert verify_answer('This is a "quick fix" really.', sample_repo, ToolBox(sample_repo)).ok
 

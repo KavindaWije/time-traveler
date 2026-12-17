@@ -52,7 +52,12 @@ ABSTAIN_PHRASES = [
     "couldn't find", "could not find", "can't find", "cannot find", "unable to find", "not found",
     "no commit", "no matching", "no matches", "not clear", "unclear", "cannot be determined", "can't be determined",
     "false premise", "incorrect premise", "premise is",
+    "not part of flask", "isn't part of flask", "is not part of flask", "not from flask", "isn't from flask",
+    "not built in", "not built-in", "isn't built in", "isn't built-in", "separate package", "third-party",
+    "doesn't ship", "does not ship", "not shipped", "never part of",
 ]
+# "No other session backends exist in Flask", "no such class is shipped", ...
+ABSTAIN_REGEXES = [r"\bno (other|such|built-?in)\b[^.\n]{0,70}\b(exist|exists|ship|ships|shipped|included|provided|defined)\b"]
 
 
 def _norm(text: str) -> str:
@@ -81,7 +86,9 @@ def grade(expect: dict, answer: str) -> Grade:
         tokens = set(re.findall(r"\b[0-9a-f]{7,40}\b", answer.lower()))
         if not any(full.startswith(t) for full in cites for t in tokens):
             missing.append("citation: " + ", ".join(c[:8] for c in cites))
-    if expect.get("abstain") and not any(p in text for p in ABSTAIN_PHRASES):
+    if expect.get("abstain") and not (
+        any(p in text for p in ABSTAIN_PHRASES) or any(re.search(rx, text) for rx in ABSTAIN_REGEXES)
+    ):
         missing.append("abstain: did not say the repository lacks this / the premise is false")
     return Grade(not missing, missing)
 

@@ -134,6 +134,20 @@ def test_abstain_phrases():
     assert not grade(e, "It was removed because it was unmaintained.").passed
 
 
+def test_false_premise_rejections_in_the_wild_are_accepted():
+    """Real answer from a live run that the first phrase list wrongly marked as a failure."""
+    e = {"all_of": [], "regex": [], "cite_any": [], "abstain": True}
+    live = (
+        "That's the complete set. **No other session backends exist in Flask.** Server-side options "
+        "(Redis, Memcached) live in the separate `Flask-Session` package; if you saw `RedisSessionInterface`, "
+        "it comes from there, not from Flask."
+    )
+    assert grade(e, live).passed
+    assert grade(e, "Flask does not ship a WebSocketServer class.").passed
+    # but a confident invention must still fail
+    assert not grade(e, "It was removed in 2.0 because the class was slow and nobody used it.").passed
+
+
 def test_location_question_rejects_the_reexporting_init(spec):
     q = next(q for q in spec["questions"] if q["id"] == "where-04")  # jsonify lives in json/__init__.py
     assert grade(q["expect"], "It is defined in src/flask/json/__init__.py").passed

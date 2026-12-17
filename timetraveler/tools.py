@@ -14,6 +14,7 @@ from .gitrepo import GitError, Repo, full_hashes_in
 
 LOG_FORMAT = "%H%x09%an%x09%ad%x09%s"
 _IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.$:]*$")
+_LINE_NUMBERS = re.compile(r"(?m)^ {0,5}\d+  ")
 
 
 def _clamp(value: Any, default: int, lo: int, hi: int) -> int:
@@ -53,7 +54,9 @@ class ToolBox:
         tool_input = tool_input or {}
         output = handler(tool_input)
         self.seen_commits |= full_hashes_in(output)
-        self.evidence.append(output)
+        # read_file prefixes every line with its number; strip it so a quote that spans lines
+        # can be matched against what the file really says.
+        self.evidence.append(_LINE_NUMBERS.sub("", output) if name == "read_file" else output)
         self._note_historic(name, tool_input)
         return output or "(no output)"
 
