@@ -300,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     run.add_argument("--ids", help="comma-separated question ids")
     run.add_argument("--category", action="append", help="only this category (repeatable)")
     run.add_argument("--limit", type=int, help="run at most N questions")
-    run.add_argument("--provider", choices=["groq", "anthropic"])
+    run.add_argument("--provider", choices=["gemini", "groq", "anthropic"])
     run.add_argument("--model")
     run.add_argument("--max-output-chars", type=int)
     run.add_argument("--dry-run", action="store_true", help="list what would run, call no model")

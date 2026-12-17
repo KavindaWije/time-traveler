@@ -42,7 +42,7 @@ def test_messages_are_translated_including_tool_round_trip():
     assistant = out[2]
     assert assistant["content"] == "Let me look."
     assert assistant["tool_calls"] == [call("c1", "git_log", {"path": "a.py"})]
-    assert out[3] == {"role": "tool", "tool_call_id": "c1", "content": "abc"}
+    assert out[3] == {"role": "tool", "tool_call_id": "c1", "content": "abc", "name": "git_log"}
 
 
 def test_assistant_message_with_only_tool_call_has_null_content():
@@ -108,7 +108,7 @@ def test_request_is_capped_and_gpt_oss_gets_low_reasoning(server):
         model="openai/gpt-oss-120b", max_tokens=16000, messages=[{"role": "user", "content": "x"}]
     )
     body = s.requests[0][1]
-    assert body["max_completion_tokens"] == 2500 and body["reasoning_effort"] == "low"
+    assert body["max_completion_tokens"] == 900 and body["reasoning_effort"] == "low"
 
 
 # ----------------------------------------------------------------- client http
@@ -171,7 +171,8 @@ def test_rate_limit_is_retried(server, monkeypatch):
 
 # ------------------------------------------------------------ provider choice
 def test_provider_selection(monkeypatch):
-    monkeypatch.delenv("TT_PROVIDER", raising=False)
+    for var in ("TT_PROVIDER", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
     monkeypatch.delenv("GROQ_API_KEY", raising=False)
     assert resolve_provider() == "anthropic"
     monkeypatch.setenv("GROQ_API_KEY", "gsk")
@@ -210,3 +211,83 @@ def test_agent_end_to_end_through_groq_format(server, sample_repo):
     roles = [m["role"] for m in second["messages"]]
     assert roles == ["system", "user", "assistant", "tool"]
     assert sample_repo.hashes[1] in second["messages"][3]["content"]
+
+
+# ------------------------------------------------------------------- gemini
+def test_provider_selection_prefers_gemini_then_groq(monkeypatch):
+    for var in ("TT_PROVIDER", "GROQ_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"):
+        monkeypatch.delenv(var, raising=False)
+    assert resolve_provider() == "anthropic"
+    monkeypatch.setenv("GROQ_API_KEY", "g")
+    assert resolve_provider() == "groq"
+    monkeypatch.setenv("GOOGLE_API_KEY", "k")  # either variable name works
+    assert resolve_provider() == "gemini"
+    assert resolve_provider("groq") == "groq"  # explicit choice always wins
+
+
+def test_gemini_client_settings_and_missing_key(monkeypatch):
+    monkeypatch.delenv("GEMINI_MODEL", raising=False)
+    monkeypatch.delenv("GOOGLE_API_KEY", raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    c = make_client("gemini")
+    assert c.default_model == "gemini-3.8-flash" and c.max_input_tokens is None and c.max_tokens_key == "max_tokens"
+    assert "generativelanguage.googleapis.com" in c.url
+    monkeypatch.setenv("GEMINI_MODEL", "my-model")
+    assert make_client("gemini").default_model == "my-model"
+    monkeypatch.delenv("GEMINI_API_KEY")
+    with pytest.raises(ApiError, match="aistudio.google.com"):
+        make_client("gemini")
+
+
+def test_gemini_request_uses_max_tokens_and_does_not_trim_history(server):
+    s = server([(200, completion({"content": "ok"}))])
+    client = OpenAICompatClient("k", url=s.url, max_input_tokens=None, max_output_tokens=8192, max_tokens_key="max_tokens")
+    big = "y" * 60000
+    client.messages.create(
+        model="gemini-x", max_tokens=16000,
+        messages=[{"role": "user", "content": "q"}, {"role": "assistant", "content": [Block(type="tool_use", id="1", name="n", input={})]},
+                  {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "1", "content": big}]}],
+    )
+    body = s.requests[0][1]
+    assert body["max_tokens"] == 8192 and "max_completion_tokens" not in body
+    assert body["messages"][-1]["content"] == big  # nothing trimmed when there is plenty of quota
+
+
+def test_tool_results_carry_the_tool_name():
+    msgs = [
+        {"role": "assistant", "content": [Block(type="tool_use", id="c1", name="git_log", input={})]},
+        {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c1", "content": "x"}]},
+    ]
+    assert to_openai_messages(None, msgs)[1] == {"role": "tool", "tool_call_id": "c1", "content": "x", "name": "git_log"}
+
+
+def test_provider_extras_on_tool_calls_round_trip_unchanged():
+    """Gemini attaches a 'thought signature' to a tool call and requires it back on the next turn."""
+    extra = {"google": {"thought_signature": "abc123"}}
+    reply = completion({"content": None, "tool_calls": [{**call("c1", "git_log", {}), "extra_content": extra}]}, "tool_calls")
+    block = from_openai_response(reply).content[0]
+    assert block["extra_content"] == extra
+    sent = to_openai_messages(None, [{"role": "assistant", "content": [block]}])
+    assert sent[0]["tool_calls"][0]["extra_content"] == extra
+    plain = from_openai_response(completion({"content": None, "tool_calls": [call("c2", "git_log", {})]}, "tool_calls")).content[0]
+    assert "extra_content" not in plain  # providers that send nothing get nothing back (Groq)
+
+
+def test_rate_limit_without_retry_after_waits_patiently(server, monkeypatch):
+    waits = []
+    monkeypatch.setattr("timetraveler.http_client.time.sleep", waits.append)
+    s = server([(429, {"error": {"message": "quota", "type": "x"}}), (429, {"error": {"message": "quota"}}), (200, completion({"content": "ok"}))])
+    OpenAICompatClient("k", url=s.url).messages.create(model="m", messages=[{"role": "user", "content": "x"}])
+    assert waits == [10.0, 20.0]  # the per-minute quota resets on the minute
+
+
+def test_list_models_filters_non_chat_models(monkeypatch):
+    from timetraveler import llm_models
+
+    monkeypatch.setenv("GEMINI_API_KEY", "k")
+    monkeypatch.setattr(
+        llm_models, "get_json",
+        lambda url, headers: {"data": [{"id": "models/gemini-3.8-flash"}, {"id": "models/text-embedding-9"}, {"id": "models/gemini-imagen-2"}, {"id": "models/gemini-3.8-pro"}]},
+    )
+    assert llm_models.list_models("gemini") == ["gemini-3.8-flash", "gemini-3.8-pro"]
+    assert len(llm_models.list_models("gemini", show_all=True)) == 4

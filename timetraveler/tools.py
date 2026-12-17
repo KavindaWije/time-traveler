@@ -163,7 +163,7 @@ class ToolBox:
     def show_commit(self, args: dict) -> str:
         rev = self.repo.safe_rev(args.get("rev", ""))
         cmd = ["show", "--format=fuller", "--date=iso"]
-        cmd.append("--stat" if args.get("stat_only") else "--patch")
+        cmd.append("--patch" if args.get("patch") else "--stat")
         cmd.append(rev)
         if args.get("path"):
             path = self.repo.safe_path(args["path"])
@@ -205,105 +205,62 @@ _I = {"type": "integer"}
 TOOL_DEFINITIONS: list[dict] = [
     {
         "name": "list_files",
-        "description": "List files tracked at HEAD, optionally under a directory or exact path.",
-        "input_schema": _schema({"path": {**_S, "description": "Repo-relative directory or file"}}),
+        "description": "List tracked files, optionally under a path.",
+        "input_schema": _schema({"path": _S}),
     },
     {
         "name": "read_file",
-        "description": (
-            "Read a file (with line numbers) at HEAD or any revision. Returns at most 400 lines; "
-            "use start_line/end_line to page."
-        ),
+        "description": "Read a file with line numbers (max 400 lines) at HEAD or another revision.",
         "input_schema": _schema(
-            {
-                "path": _S,
-                "rev": {**_S, "description": "Commit/branch/tag, default HEAD"},
-                "start_line": _I,
-                "end_line": _I,
-            },
+            {"path": _S, "rev": _S, "start_line": _I, "end_line": _I},
             ["path"],
         ),
     },
     {
         "name": "search_code",
-        "description": (
-            "Search file contents at a revision (git grep). Use it to locate a symbol, or to find where "
-            "pasted code lives in the repo. Literal match by default; set fixed=false for a regex."
-        ),
+        "description": "git grep file contents at a revision. Literal match unless fixed=false (regex).",
         "input_schema": _schema(
-            {
-                "pattern": _S,
-                "path": {**_S, "description": "Limit to this file or directory"},
-                "rev": _S,
-                "fixed": {"type": "boolean"},
-            },
-            ["pattern"],
+            {"pattern": _S, "path": _S, "rev": _S, "fixed": {"type": "boolean"}}, ["pattern"]
         ),
     },
     {
         "name": "git_log",
-        "description": (
-            "List commits (hash, author, date, subject), newest first. Filter by path (follows renames), "
-            "author, date range or text in the commit message."
-        ),
+        "description": "Commits (hash, author, date, subject), newest first. Filter by path, author, since/until or message text.",
         "input_schema": _schema(
             {
-                "path": _S,
-                "author": _S,
-                "since": {**_S, "description": "e.g. 2024-01-01 or '3 months ago'"},
-                "until": _S,
-                "message_contains": _S,
-                "rev": _S,
-                "max_count": _I,
+                "path": _S, "author": _S, "since": _S, "until": _S,
+                "message_contains": _S, "rev": _S, "max_count": _I,
             }
         ),
     },
     {
         "name": "function_history",
-        "description": (
-            "Show every commit that changed a function or a line range, with the diffs for just that "
-            "code (git log -L). Best tool for 'why is this function written this way?'."
-        ),
+        "description": "Commits (with diffs) that changed a function or line range (git log -L). Best for why code is written this way.",
         "input_schema": _schema(
-            {
-                "path": _S,
-                "function": {**_S, "description": "Function name"},
-                "start_line": _I,
-                "end_line": _I,
-                "max_count": _I,
-            },
+            {"path": _S, "function": _S, "start_line": _I, "end_line": _I, "max_count": _I},
             ["path"],
         ),
     },
     {
         "name": "find_commits_by_content",
-        "description": (
-            "Find commits that added or removed a given string (git log -S) or regex matching "
-            "changed lines (regex=true, git log -G), across all branches. Use it to learn when "
-            "something was introduced or deleted."
-        ),
+        "description": "Commits that added or removed a string (git log -S), or matching a regex (regex=true, -G). Finds when something was introduced.",
         "input_schema": _schema(
             {"text": _S, "regex": {"type": "boolean"}, "path": _S, "max_count": _I}, ["text"]
         ),
     },
     {
         "name": "show_commit",
-        "description": "Show a commit's full message, metadata and diff (or just --stat).",
-        "input_schema": _schema(
-            {"rev": _S, "path": {**_S, "description": "Only this file's diff"}, "stat_only": {"type": "boolean"}},
-            ["rev"],
-        ),
+        "description": "A commit's full message, metadata and changed-file summary. Add patch=true for the diff (large; use sparingly).",
+        "input_schema": _schema({"rev": _S, "path": _S, "patch": {"type": "boolean"}}, ["rev"]),
     },
     {
         "name": "git_blame",
-        "description": "Who last changed each line in a range (full commit hashes).",
-        "input_schema": _schema(
-            {"path": _S, "start_line": _I, "end_line": _I, "rev": _S}, ["path"]
-        ),
+        "description": "Who last changed each line of a range.",
+        "input_schema": _schema({"path": _S, "start_line": _I, "end_line": _I, "rev": _S}, ["path"]),
     },
     {
         "name": "git_diff",
-        "description": "Diff between two revisions, optionally for one path.",
+        "description": "Diff between two revisions, optionally one path.",
         "input_schema": _schema(
             {"from_rev": _S, "to_rev": _S, "path": _S, "stat_only": {"type": "boolean"}}, ["from_rev"]
         ),

@@ -24,9 +24,12 @@ def test_find_commits_by_content_finds_introduction(sample_repo):
     assert sample_repo.hashes[2] in out and sample_repo.hashes[0] not in out
 
 
-def test_show_commit_includes_message_and_diff(sample_repo):
-    out = ToolBox(sample_repo).run("show_commit", {"rev": sample_repo.hashes[1]})
-    assert "times out randomly" in out and "+    for attempt in range(2):" in out
+def test_show_commit_defaults_to_message_and_file_summary_and_diff_on_request(sample_repo):
+    box = ToolBox(sample_repo)
+    brief = box.run("show_commit", {"rev": sample_repo.hashes[1]})
+    assert "times out randomly" in brief and "client.py" in brief and "+    for attempt" not in brief
+    full = box.run("show_commit", {"rev": sample_repo.hashes[1], "patch": True})
+    assert "times out randomly" in full and "+    for attempt in range(2):" in full
 
 
 def test_blame_returns_full_hashes_and_tracks_evidence(sample_repo):

@@ -103,7 +103,10 @@ def post_json(
             raw = exc.read().decode("utf-8", errors="replace")
             error = parse_error(exc.code, raw)
             if exc.code in RETRY_STATUSES and attempt < max_retries:
-                wait = _delay(attempt, exc.headers.get("retry-after"), max_delay)
+                retry_after = exc.headers.get("retry-after")
+                if exc.code == 429 and not retry_after:
+                    retry_after = str(10 * (attempt + 1))  # per-minute quotas reset on the minute: be patient
+                wait = _delay(attempt, retry_after, max_delay)
                 if wait >= 2:
                     print(f"  [HTTP {exc.code}, waiting {wait:.0f}s before retrying]", file=sys.stderr)
                 time.sleep(wait)
@@ -116,6 +119,17 @@ def post_json(
                 attempt += 1
                 continue
             raise ApiError(0, "connection_error", str(getattr(exc, "reason", exc))) from None
+
+
+def get_json(url: str, headers: dict[str, str], timeout: float = 30.0) -> dict:
+    request = urllib.request.Request(url, headers={"user-agent": USER_AGENT, "accept": "application/json", **headers})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise parse_error(exc.code, exc.read().decode("utf-8", errors="replace")) from None
+    except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
+        raise ApiError(0, "connection_error", str(getattr(exc, "reason", exc))) from None
 
 
 def parse_error(status: int, raw: str) -> ApiError:
@@ -173,21 +187,32 @@ class HttpClient:
         return post_json(self.url, headers, body, self.timeout, self.max_retries)
 
 
+PROVIDERS = ("gemini", "groq", "anthropic")
+
+
+def gemini_key() -> str | None:
+    return os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+
+
 def resolve_provider(provider: str | None = None) -> str:
+    """Explicit choice wins; otherwise the first free provider that has a key (Gemini, then Groq)."""
     chosen = (provider or os.environ.get("TT_PROVIDER") or "").lower()
     if chosen:
-        if chosen not in ("groq", "anthropic"):
-            raise ValueError(f"Unknown provider {chosen!r} (use 'groq' or 'anthropic')")
+        if chosen not in PROVIDERS:
+            raise ValueError(f"Unknown provider {chosen!r} (use one of: {', '.join(PROVIDERS)})")
         return chosen
+    if gemini_key():
+        return "gemini"
     return "groq" if os.environ.get("GROQ_API_KEY") else "anthropic"
 
 
 def make_client(provider: str | None = None) -> Any:
-    """Build the LLM client. Groq (free tier) or Claude (SDK if it loads, else urllib)."""
-    if resolve_provider(provider) == "groq":
+    """Build the LLM client: Gemini or Groq (free tiers), or Claude (SDK if it loads, else urllib)."""
+    chosen = resolve_provider(provider)
+    if chosen in ("groq", "gemini"):
         from .openai_compat import OpenAICompatClient
 
-        return OpenAICompatClient.for_groq()
+        return OpenAICompatClient.for_groq() if chosen == "groq" else OpenAICompatClient.for_gemini()
     try:
         import anthropic
 

@@ -18,6 +18,12 @@ from typing import Any
 from .http_client import ApiError, Block, Messages, Response, post_json
 
 GROQ_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"
+GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/openai/models"
+GROQ_MODELS_URL = "https://api.groq.com/openai/v1/models"
+# Unverified guess from Google's docs examples: run `python -m timetraveler.llm_models` to list what
+# your key can use, then set GEMINI_MODEL.
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 # Chosen by live testing on Groq's free tier: qwen answered accurately with clean tool calls,
 # gpt-oss-120b repeatedly failed to emit parseable tool calls, gpt-oss-20b invented a class name.
 DEFAULT_GROQ_MODEL = "qwen/qwen3.8-27b"  # override with --model or GROQ_MODEL
@@ -28,7 +34,7 @@ RETRYABLE_GENERATION_ERRORS = {"tool_use_failed", "output_parse_failed"}
 # Groq's free tier allows ~8000 tokens per minute (input + output, per model). Keep each
 # request well under that so a few investigation steps fit in the budget.
 MAX_INPUT_TOKENS = 5000
-MAX_OUTPUT_TOKENS = 2500
+MAX_OUTPUT_TOKENS = 900  # Groq free tier: ~1000 output tokens per minute per model
 CHARS_PER_TOKEN = 3  # conservative: code and hashes tokenize worse than prose
 KEEP_OLD_TOOL_CHARS = 300
 TRIM_NOTE = "\n...[trimmed to save tokens; call the tool again if you need this]"
@@ -51,6 +57,7 @@ def _text_of_result(content: Any) -> str:
 # ----------------------------------------------------------- request mapping
 def to_openai_messages(system: str | None, messages: list[dict]) -> list[dict]:
     out: list[dict] = [{"role": "system", "content": system}] if system else []
+    tool_names: dict[str, str] = {}  # tool_call id -> function name
     for message in messages:
         role, content = message["role"], message["content"]
         if isinstance(content, str):
@@ -64,16 +71,18 @@ def to_openai_messages(system: str | None, messages: list[dict]) -> list[dict]:
                 if kind == "text":
                     texts.append(_get(block, "text", ""))
                 elif kind == "tool_use":
-                    calls.append(
-                        {
-                            "id": _get(block, "id"),
-                            "type": "function",
-                            "function": {
-                                "name": _get(block, "name"),
-                                "arguments": json.dumps(_get(block, "input") or {}),
-                            },
-                        }
-                    )
+                    tool_names[_get(block, "id")] = _get(block, "name")
+                    call = {
+                        "id": _get(block, "id"),
+                        "type": "function",
+                        "function": {
+                            "name": _get(block, "name"),
+                            "arguments": json.dumps(_get(block, "input") or {}),
+                        },
+                    }
+                    if _get(block, "extra_content"):  # e.g. Gemini's thought signature: send back unchanged
+                        call["extra_content"] = _get(block, "extra_content")
+                    calls.append(call)
                 # thinking and other Claude-only blocks have no OpenAI equivalent: dropped
             if not texts and not calls:
                 continue
@@ -86,13 +95,14 @@ def to_openai_messages(system: str | None, messages: list[dict]) -> list[dict]:
             for block in content:
                 kind = _get(block, "type")
                 if kind == "tool_result":
-                    tool_messages.append(
-                        {
-                            "role": "tool",
-                            "tool_call_id": _get(block, "tool_use_id"),
-                            "content": _text_of_result(_get(block, "content", "")),
-                        }
-                    )
+                    msg = {
+                        "role": "tool",
+                        "tool_call_id": _get(block, "tool_use_id"),
+                        "content": _text_of_result(_get(block, "content", "")),
+                    }
+                    if _get(block, "tool_use_id") in tool_names:
+                        msg["name"] = tool_names[_get(block, "tool_use_id")]
+                    tool_messages.append(msg)
                 elif kind == "text":
                     texts.append(_get(block, "text", ""))
             out.extend(tool_messages)  # tool results must directly follow the assistant tool_calls
@@ -166,14 +176,15 @@ def from_openai_response(data: dict) -> Response:
                 raise ValueError("arguments must be an object")
         except ValueError:
             args = {"_raw_arguments": str(raw)[:500]}  # tool will reject it and the model can retry
-        blocks.append(
-            Block(
-                type="tool_use",
-                id=call.get("id") or f"call_{uuid.uuid4().hex[:12]}",
-                name=function.get("name", ""),
-                input=args,
-            )
+        block = Block(
+            type="tool_use",
+            id=call.get("id") or f"call_{uuid.uuid4().hex[:12]}",
+            name=function.get("name", ""),
+            input=args,
         )
+        if call.get("extra_content"):
+            block["extra_content"] = call["extra_content"]  # must be echoed back on the next request
+        blocks.append(block)
 
     if tool_calls:
         stop_reason = "tool_use"
@@ -196,12 +207,14 @@ class OpenAICompatClient:
         max_input_tokens: int | None = MAX_INPUT_TOKENS,
         max_output_tokens: int = MAX_OUTPUT_TOKENS,
         reasoning_effort: str = "low",
+        max_tokens_key: str = "max_completion_tokens",
     ):
         if not api_key:
             raise ApiError(401, "authentication_error", "No API key for this provider.")
         self.max_input_tokens = max_input_tokens
         self.max_output_tokens = max_output_tokens
         self.reasoning_effort = reasoning_effort
+        self.max_tokens_key = max_tokens_key
         self.api_key = api_key
         self.url = url
         self.default_model = default_model
@@ -220,6 +233,23 @@ class OpenAICompatClient:
             )
         return cls(key, GROQ_URL, os.environ.get("GROQ_MODEL") or DEFAULT_GROQ_MODEL)
 
+    @classmethod
+    def for_gemini(cls) -> "OpenAICompatClient":
+        from .http_client import gemini_key
+
+        key = gemini_key()
+        if not key:
+            raise ApiError(
+                401,
+                "authentication_error",
+                "No Gemini API key. Create a free key at aistudio.google.com/apikey and set GEMINI_API_KEY.",
+            )
+        # Gemini's free tier allows ~250k tokens/minute (vs Groq's 8k), so no aggressive trimming.
+        return cls(
+            key, GEMINI_URL, os.environ.get("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL,
+            max_input_tokens=None, max_output_tokens=8192, max_tokens_key="max_tokens",
+        )
+
     def create_message(self, **params: Any) -> Response:
         """Accepts Anthropic-style params; Claude-only ones (thinking, output_config) are ignored."""
         tools = to_openai_tools(params["tools"]) if params.get("tools") else []
@@ -229,7 +259,7 @@ class OpenAICompatClient:
         body: dict = {
             "model": params["model"],
             "messages": messages,
-            "max_completion_tokens": min(params.get("max_tokens", 4096), self.max_output_tokens),
+            self.max_tokens_key: min(params.get("max_tokens", 4096), self.max_output_tokens),
         }
         if tools:
             body["tools"] = tools

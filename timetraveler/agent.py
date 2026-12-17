@@ -8,6 +8,7 @@ from typing import Any
 
 from .gitrepo import GitError, Repo
 from .http_client import make_client
+from .prefetch import build_digest
 from .tools import TOOL_DEFINITIONS, ToolBox
 from .verifier import Verification, verify_answer
 
@@ -15,31 +16,16 @@ DEFAULT_MODEL = "claude-opus-5-5"
 MAX_REPAIRS = 1
 
 SYSTEM_PROMPT = """\
-You are Time Traveler, an assistant that answers questions about a git repository \
-and its code. You can only learn about the repository through the provided tools, \
-which read the real files and history.
-
-Rules:
-1. Investigate before answering. Never answer from memory or guess what the code or \
-history contains. For "why was this written this way?", look at the function's \
-history (function_history, find_commits_by_content, show_commit) and read the commit \
-messages and diffs.
-2. If the user pastes code, first locate it with search_code (use a distinctive line), \
-then investigate that location.
-3. Cite evidence. Reference commits by hash (at least 7 characters, copied exactly from \
-tool output) and files as path:line. Never write a hash you did not see in a tool result.
-   Your answer is checked automatically: put a name in `backticks` (function, class, file) only \
-if you saw it in a tool result; use quotation marks or > blockquotes only for text copied \
-exactly from a tool result (commit messages, code); cite line numbers only for lines you read.
-4. Keep facts and inference apart. Say what the commits and diffs state, then label \
-anything you are inferring ("Likely because ..."). The reasoning behind a change is \
-often not recorded; when no commit message or diff explains it, say so plainly instead \
-of inventing a rationale.
-5. For "why" questions, give a short timeline (oldest first): date, short hash, what \
-changed and the stated reason.
-6. If the question cannot be answered from the repository, say what you looked at and \
-what is missing.
-Be concise."""
+You answer questions about a git repository using read-only tools on its real files and history.
+- Investigate before answering; never answer from memory. For "why", read commit messages \
+(show_commit, find_commits_by_content, function_history). Call independent tools in one step.
+- Pasted code: locate it first with search_code on a distinctive line.
+- Cite commits by hash (7+ characters, copied exactly from tool output) and files as path:line. \
+Use `backticks` only for names, and quotation marks only for text, you saw in tool output. \
+Your answer is checked automatically.
+- Separate what commits state from what you infer. If no commit or diff records a reason, or the \
+question's premise is false, say so plainly; do not invent a rationale.
+- Be concise: a short timeline (oldest first) for why-questions."""
 
 
 @dataclass
@@ -65,7 +51,8 @@ class Agent:
         repo: Repo,
         client: Any = None,
         model: str | None = None,
-        max_iterations: int = 20,
+        max_iterations: int = 10,
+        prefetch: bool = True,
         max_tokens: int = 16000,
         provider: str | None = None,
     ):
@@ -74,6 +61,7 @@ class Agent:
         self._client = client
         self.provider = provider
         self._model = model
+        self.prefetch = prefetch
         self.max_iterations = max_iterations
         self.max_tokens = max_tokens
         self.messages: list[dict] = []
@@ -93,7 +81,8 @@ class Agent:
 
     # ------------------------------------------------------------------ api
     def ask(self, question: str) -> Answer:
-        self.messages.append({"role": "user", "content": question})
+        digest = build_digest(self.tools, question) if self.prefetch else ""
+        self.messages.append({"role": "user", "content": f"{question}\n\n{digest}" if digest else question})
         calls: list[tuple[str, dict]] = []
         iterations = 0
         repairs = 0
@@ -123,6 +112,8 @@ class Agent:
                         continue
                     calls.append((block.name, dict(block.input)))
                     results.append(self._run_tool(block))
+                if iterations >= self.max_iterations - 2:  # running out of steps: wrap up
+                    results.append({"type": "text", "text": "Step budget almost used up. Answer now with what you have, and say what you could not confirm."})
                 self.messages.append({"role": "user", "content": results})
                 continue
 
